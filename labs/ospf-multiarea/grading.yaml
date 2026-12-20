@@ -1,0 +1,171 @@
+# Grading checks for "OSPF Multi-Area (CCIE EI)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing:
+# every check in a task must pass to earn its points.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+title: OSPF Multi-Area (CCIE EI)
+pass_mark: 70
+devices: [R1, R2, R3, R4, R5, R6, R7, R8]
+
+x-anchors:
+  no_network_stmt: &no_network_stmt
+    - not_regex: '^\s+network \d'
+  not_in_table: &not_in_table
+    - regex: '(Subnet|Network) not in table'
+  ping_ok: &ping_ok
+    - regex: 'Success rate is (100|80) percent'
+  only_default: &only_default
+    - regex: '^O\*IA\s+0\.0\.0\.0/0'
+    - not_regex: '^O(\s+IA|\s+E[12]|\s+N[12])\s'
+
+tasks:
+  - id: "1.1"
+    title: OSPF base
+    points: 3
+    checks:
+      - {device: R1, command: show ip ospf interface brief, description: "Lo0 and Et0/0 in area 0, R8 link not in OSPF",
+         expect: [{regex: '^Lo0\s+1\s+0\s+10\.255\.0\.1/32'}, {regex: '^Et0/0\s+1\s+0\s'}, {not_regex: '^Et0/1\s'}]}
+      - {device: R2, command: show ip ospf interface brief, description: "Lo0/Et0/0/Et0/1 area 0, Et0/2 area 10",
+         expect: [{regex: '^Lo0\s+1\s+0\s'}, {regex: '^Et0/0\s+1\s+0\s'}, {regex: '^Et0/1\s+1\s+0\s'}, {regex: '^Et0/2\s+1\s+10\s'}]}
+      - {device: R3, command: show ip ospf interface brief, description: "Lo0/Et0/0/Et0/1 area 0, Et0/2 area 20",
+         expect: [{regex: '^Lo0\s+1\s+0\s'}, {regex: '^Et0/0\s+1\s+0\s'}, {regex: '^Et0/1\s+1\s+0\s'}, {regex: '^Et0/2\s+1\s+20\s'}]}
+      - {device: R4, command: show ip ospf interface brief, description: "Lo0 and Et0/0 in area 10",
+         expect: [{regex: '^Lo0\s+1\s+10\s'}, {regex: '^Et0/0\s+1\s+10\s'}]}
+      - {device: R5, command: show ip ospf interface brief, description: "Lo0/Et0/0/Et0/1 in area 20",
+         expect: [{regex: '^Lo0\s+1\s+20\s'}, {regex: '^Et0/0\s+1\s+20\s'}, {regex: '^Et0/1\s+1\s+20\s'}]}
+      - {device: R6, command: show ip ospf interface brief, description: "Lo0/Et0/0 area 20, Et0/1 area 30",
+         expect: [{regex: '^Lo0\s+1\s+20\s'}, {regex: '^Et0/0\s+1\s+20\s'}, {regex: '^Et0/1\s+1\s+30\s'}]}
+      - {device: R7, command: show ip ospf interface brief, description: "Lo0 and Et0/0 in area 30",
+         expect: [{regex: '^Lo0\s+1\s+30\s'}, {regex: '^Et0/0\s+1\s+30\s'}]}
+      - {device: R1, command: 'show ip protocols | include Router ID', description: "RID = Loopback0", expect: [{contains: "Router ID 10.255.0.1"}]}
+      - {device: R2, command: 'show ip protocols | include Router ID', description: "RID = Loopback0", expect: [{contains: "Router ID 10.255.0.2"}]}
+      - {device: R3, command: 'show ip protocols | include Router ID', description: "RID = Loopback0", expect: [{contains: "Router ID 10.255.0.3"}]}
+      - {device: R4, command: 'show ip protocols | include Router ID', description: "RID = Loopback0", expect: [{contains: "Router ID 10.255.0.4"}]}
+      - {device: R5, command: 'show ip protocols | include Router ID', description: "RID = Loopback0", expect: [{contains: "Router ID 10.255.0.5"}]}
+      - {device: R6, command: 'show ip protocols | include Router ID', description: "RID = Loopback0", expect: [{contains: "Router ID 10.255.0.6"}]}
+      - {device: R7, command: 'show ip protocols | include Router ID', description: "RID = Loopback0", expect: [{contains: "Router ID 10.255.0.7"}]}
+      - {device: R1, command: 'show running-config | section router ospf', description: "rule 3: no network statements", expect: *no_network_stmt}
+      - {device: R2, command: 'show running-config | section router ospf', description: "rule 3: no network statements", expect: *no_network_stmt}
+      - {device: R3, command: 'show running-config | section router ospf', description: "rule 3: no network statements", expect: *no_network_stmt}
+      - {device: R4, command: 'show running-config | section router ospf', description: "rule 3: no network statements", expect: *no_network_stmt}
+      - {device: R5, command: 'show running-config | section router ospf', description: "rule 3: no network statements", expect: *no_network_stmt}
+      - {device: R6, command: 'show running-config | section router ospf', description: "rule 3: no network statements", expect: *no_network_stmt}
+      - {device: R7, command: 'show running-config | section router ospf', description: "rule 3: no network statements", expect: *no_network_stmt}
+      - {device: R5, command: show ip ospf neighbor, description: "R5 FULL with R3 and R6", expect: [{count: {regex: 'FULL', equals: 2}}]}
+
+  - id: "1.2"
+    title: DR election
+    points: 2
+    checks:
+      - {device: R1, command: show ip ospf interface Ethernet0/0, description: "R1 is DR", expect: [{regex: 'State DR,'}]}
+      - {device: R2, command: show ip ospf interface Ethernet0/0, description: "R2 is BDR", expect: [{regex: 'State BDR,'}]}
+      - {device: R3, command: show ip ospf interface Ethernet0/0, description: "R3 priority 0 (never DR/BDR)",
+         expect: [{regex: 'State DROTHER, Priority 0'}]}
+
+  - id: "1.3"
+    title: LAN authentication
+    points: 2
+    checks:
+      - {device: R1, command: show ip ospf interface Ethernet0/0, description: "HMAC-SHA-256 via key chain OSPF-KC",
+         expect: [{contains: "Cryptographic authentication enabled"}, {regex: 'HMAC-SHA-256'}, {contains: "OSPF-KC"}]}
+      - {device: R2, command: show ip ospf interface Ethernet0/0, description: "HMAC-SHA-256 via key chain OSPF-KC",
+         expect: [{contains: "Cryptographic authentication enabled"}, {regex: 'HMAC-SHA-256'}, {contains: "OSPF-KC"}]}
+      - {device: R3, command: show ip ospf interface Ethernet0/0, description: "HMAC-SHA-256 via key chain OSPF-KC",
+         expect: [{contains: "Cryptographic authentication enabled"}, {regex: 'HMAC-SHA-256'}, {contains: "OSPF-KC"}]}
+      - {device: R1, command: show ip ospf neighbor, description: "R1 FULL with R2 and R3 on the LAN",
+         expect: [{count: {regex: 'FULL/.*Ethernet0/0', equals: 2}}]}
+
+  - id: "1.4"
+    title: R2-R3 link
+    points: 3
+    checks:
+      - {device: R2, command: show ip ospf interface Ethernet0/1, description: "point-to-point network type",
+         expect: [{contains: "Network Type POINT_TO_POINT"}]}
+      - {device: R3, command: show ip ospf interface Ethernet0/1, description: "point-to-point network type",
+         expect: [{contains: "Network Type POINT_TO_POINT"}]}
+      - {device: R2, command: show ip route 10.255.0.3, description: "R2 reaches R3 Lo0 only via 10.0.23.3",
+         expect: [{contains: "10.0.23.3"}, {not_contains: "10.0.123.3"}]}
+      - {device: R2, command: 'show running-config | include ip ospf cost', description: "rule 4: no ip ospf cost", expect: [{not_contains: "ip ospf cost"}]}
+      - {device: R3, command: 'show running-config | include ip ospf cost', description: "rule 4: no ip ospf cost", expect: [{not_contains: "ip ospf cost"}]}
+
+  - id: "2.1"
+    title: Area 10 (totally NSSA)
+    points: 3
+    checks:
+      - {device: R4, command: show ip route ospf, description: "only a default route arrives from outside area 10", expect: *only_default}
+      - {device: R4, command: show ip ospf database nssa-external self-originate, description: "R4 originates exactly one type-7 LSA: 192.168.4.0",
+         expect: [{count: {regex: 'Link State ID:', equals: 1}}, {contains: "Link State ID: 192.168.4.0"}]}
+      - {device: R1, command: show ip route 192.168.4.0, description: "backbone sees 192.168.4.0/24 as an OSPF external",
+         expect: [{contains: 'Known via "ospf 1"'}, {regex: 'type extern [12]'}]}
+
+  - id: "2.2"
+    title: Area 10 summarization
+    points: 3
+    checks:
+      - {device: R1, command: show ip route ospf, description: "backbone sees only 10.4.0.0/22",
+         expect: [{regex: 'O IA\s+10\.4\.0\.0/22'}, {not_regex: '10\.4\.[0-3]\.[01]/(24|32)'}]}
+      - {device: R5, command: show ip route ospf, description: "other areas see only 10.4.0.0/22",
+         expect: [{regex: '10\.4\.0\.0/22'}, {not_regex: '10\.4\.[0-3]\.[01]/(24|32)'}]}
+      - {device: R2, command: show ip route 10.4.2.0 255.255.255.0, description: "inside area 10 loopbacks are /24 (not /32)",
+         expect: [{contains: "Routing entry for 10.4.2.0/24"}, {contains: 'Known via "ospf 1"'}]}
+
+  - id: "2.3"
+    title: Area 30 reachability (virtual link)
+    points: 3
+    checks:
+      - {device: R3, command: show ip ospf virtual-links, description: "virtual link to R6 up and FULL",
+         expect: [{regex: 'Virtual Link OSPF_VL\d+ to router 10\.255\.0\.6 is up'}, {contains: "Transit area 20"}, {regex: 'Adjacency State FULL'}]}
+      - {device: R1, command: show ip route 10.0.67.0, description: "backbone reaches area 30",
+         expect: [{contains: 'Known via "ospf 1"'}]}
+      - {device: R3, command: show ip interface brief, description: "rule 5: no tunnels", expect: [{not_contains: "Tunnel"}]}
+      - {device: R6, command: show ip interface brief, description: "rule 5: no tunnels", expect: [{not_contains: "Tunnel"}]}
+
+  - id: "2.4"
+    title: Virtual link authentication
+    points: 2
+    checks:
+      - {device: R3, command: show ip ospf virtual-links, description: "MD5 key 1 on the virtual link",
+         expect: [{contains: "Cryptographic authentication enabled"}, {contains: "Youngest key id is 1"}, {regex: 'Adjacency State FULL'}]}
+      - {device: R6, command: show ip ospf virtual-links, description: "MD5 key 1 on the virtual link",
+         expect: [{contains: "Cryptographic authentication enabled"}, {contains: "Youngest key id is 1"}, {regex: 'Adjacency State FULL'}]}
+      - {device: R3, command: 'show running-config | section router ospf', description: "virtual link uses MD5 (not SHA)",
+         expect: [{regex: 'virtual-link 10\.255\.0\.6 .*message-digest-key 1 md5'}]}
+      - {device: R6, command: 'show running-config | section router ospf', description: "virtual link uses MD5 (not SHA)",
+         expect: [{regex: 'virtual-link 10\.255\.0\.3 .*message-digest-key 1 md5'}]}
+
+  - id: "2.5"
+    title: Area 30 totally stubby
+    points: 2
+    checks:
+      - {device: R7, command: show ip route ospf, description: "R7 receives only a default route", expect: *only_default}
+
+  - id: "3.1"
+    title: External routes
+    points: 3
+    checks:
+      - {device: R3, command: show ip route 172.16.0.0 255.255.252.0, description: "172.16.0.0/22 is E1 with tag 8",
+         expect: [{contains: 'Known via "ospf 1"'}, {contains: "Tag 8"}, {contains: "type extern 1"}]}
+      - {device: R5, command: show ip route ospf, description: "only the /22 is visible",
+         expect: [{contains: "172.16.0.0/22"}, {regex: 'O E1\s+172\.16\.0\.0[/ ]'}, {not_regex: '172\.16\.[0-3]\.0/24'}]}
+      - {device: R4, command: show ip ospf database nssa-external self-originate, description: "R4 still originates only one external", expect: [{count: {regex: 'Link State ID:', equals: 1}}]}
+
+  - id: "3.2"
+    title: Area 20 filtering
+    points: 3
+    checks:
+      - {device: R5, command: show ip route 10.0.123.0, description: "R5 has no route to the area 0 LAN (filtered on R3)", expect: *not_in_table}
+      - {device: R5, command: show ip route 10.0.67.0, description: "R5 has no route to the area 30 link (filtered on R6, the other ABR)", expect: *not_in_table}
+      - {device: R5, command: show ip route ospf, description: "R5 keeps all other OSPF routes",
+         expect: [{contains: "10.255.0.1/32"}, {contains: "10.255.0.7/32"}, {contains: "10.0.23.0/24"}, {contains: "10.0.24.0/24"}, {regex: '10\.4\.0\.0/22'}, {contains: "192.168.4.0/24"}]}
+      - {device: R1, command: show ip route 10.0.67.0, description: "backbone keeps the area 30 link", expect: [{contains: 'Known via "ospf 1"'}]}
+      - {device: R6, command: show ip route 10.0.123.0, description: "R6 keeps the area 0 LAN", expect: [{contains: 'Known via "ospf 1"'}]}
+      - {device: R4, command: show ip route ospf, description: "area 10 unaffected", expect: [{regex: '^O\*IA\s+0\.0\.0\.0/0'}]}
+
+  - id: "4.1"
+    title: End-to-end verification
+    points: 1
+    checks:
+      - {device: R8, command: ping 10.255.0.7 source 172.16.1.1 repeat 5, description: "R8 -> R7 Lo0", expect: *ping_ok}
+      - {device: R4, command: ping 10.255.0.7 source Loopback0 repeat 5, description: "R4 -> R7 Lo0", expect: *ping_ok}
+      - {device: R7, command: ping 192.168.4.1 source Loopback0 repeat 5, description: "R7 -> 192.168.4.1", expect: *ping_ok}

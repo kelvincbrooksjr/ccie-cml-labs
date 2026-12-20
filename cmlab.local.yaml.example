@@ -1,0 +1,5 @@
+host: cml.example.lan      # CML server address
+user: admin
+# password: prefer CML_PASS env var, or macOS keychain (security add-generic-password -s cml -a admin -w)
+# keychain_service: cml
+# verify_tls: false

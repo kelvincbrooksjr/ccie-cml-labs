@@ -1,0 +1,939 @@
+lab:
+  title: OSPF Multi-Area (CCIE EI)
+  version: 0.3.0
+  description: 'CCIE Enterprise Infrastructure style OSPFv2 lab: DR control, cryptographic auth, NSSA, totally stubby, virtual links, summarization, external policy, LSA filtering.'
+  notes: |
+    # OSPF Multi-Area — CCIE EI Practice Lab
+
+    **Time:** 3 hours · **Points:** 30 · **Pass:** 70% · **Devices:** R1–R8 (IOL-XE), SW1 (unmanaged)
+
+    ## General rules (apply to every task; breaking one fails the task where it happens)
+
+    1. Interface IPs, loopbacks and the four static routes on R1 are pre-configured. Do **not** change any IP address and do **not** add static routes.
+    2. Use OSPF **process 1** everywhere. The router ID of every OSPF router is its Loopback0 address.
+    3. Enable OSPF **only with interface-level commands**. `network` statements are not allowed.
+    4. Do **not** use the `ip ospf cost` command anywhere.
+    5. Do **not** create tunnel interfaces.
+    6. R8 is an external router outside your administrative control: do **not** configure it.
+    7. Tasks are graded all-or-nothing. Some tasks interact; read the whole lab before you start.
+
+    ## Section 1: Area 0
+
+    **Task 1.1: OSPF base (3 pts).** Enable OSPF on R1–R7 so that every inter-router link shown in the diagram and every Loopback0 belong to the area shown in the diagram. R1's link to R8 must not run OSPF.
+
+    **Task 1.2: DR election (2 pts).** On the 10.0.123.0/24 segment, R1 must be the DR and R2 the BDR. R3 must never become DR or BDR, even if R1 and R2 both fail. Do not change any router ID.
+
+    **Task 1.3: LAN authentication (2 pts).** Authenticate all OSPF packets on 10.0.123.0/24 with **HMAC-SHA-256**, using a key chain named `OSPF-KC`, key `1`, key-string `CCIE-LAN`. MD5 is not acceptable.
+
+    **Task 1.4: R2–R3 link (3 pts).** No DR/BDR election may occur on 10.0.23.0/24. R2 must reach R3's Loopback0 **only** over 10.0.23.0/24 while that link is up, with the LAN as backup. Meet the path requirement with changes on R2 only.
+
+    ## Section 2: Non-backbone areas
+
+    **Task 2.1: Area 10 (3 pts).** Routers inside area 10 must receive no inter-area or external routes other than a single default route. R4 must advertise its Loopback10 network (192.168.4.0/24) into OSPF as an external route; no other R4 prefix may be external. Every other area must be able to reach 192.168.4.0/24.
+
+    **Task 2.2: Area 10 summarization (3 pts).** Routers outside area 10 must see R4's Loopback1–4 networks only as a single 10.4.0.0/22 route. Inside area 10, each of those networks must be advertised with the mask configured on the interface.
+
+    **Task 2.3: Area 30 reachability (3 pts).** Area 30 has no physical connection to area 0. Make area 30 reachable from every other area. Do not add links or tunnels.
+
+    **Task 2.4: Secure the fix (2 pts).** Authenticate the OSPF adjacency you created in Task 2.3 with MD5, key `1`, password `VL-KEY`.
+
+    **Task 2.5: Area 30 routing table (2 pts).** R7 must receive only a default route from OSPF; no inter-area or external routes may appear on R7.
+
+    ## Section 3: Redistribution and filtering
+
+    **Task 3.1: External routes (3 pts).** On R1, redistribute the four static routes to 172.16.0.0/24–172.16.3.0/24 into OSPF. The rest of the OSPF domain must see them **only** as 172.16.0.0/22, with a metric that increases with internal cost along the path, and tag `8`.
+
+    **Task 3.2: Area 20 filtering (3 pts).** Routers inside area 20 (R5) must not have routes to 10.0.123.0/24 or 10.0.67.0/24. All other OSPF prefixes must stay in R5's routing table, and no other area may lose any route.
+
+    ## Section 4: Verification
+
+    **Task 4.1: End-to-end (1 pt).** All of these must succeed:
+    - R8 → R7 Loopback0, sourced from 172.16.1.1
+    - R4 → R7 Loopback0, sourced from R4's Loopback0
+    - R7 → 192.168.4.1, sourced from R7's Loopback0
+
+    ---
+    *Submit by leaving the lab running and asking for it to be graded (`cmlab grade`). Your running configuration is what gets graded; you do not need to save it.*
+nodes:
+- id: n0
+  label: R1
+  node_definition: iol-xe
+  x: -320
+  y: 0
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R1
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.1 255.255.255.255
+      !
+      interface Ethernet0/0
+       description AREA0-LAN
+       ip address 10.0.123.1 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-R8-EXTERNAL
+       ip address 10.0.18.1 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      ip route 172.16.0.0 255.255.255.0 10.0.18.8
+      ip route 172.16.1.0 255.255.255.0 10.0.18.8
+      ip route 172.16.2.0 255.255.255.0 10.0.18.8
+      ip route 172.16.3.0 255.255.255.0 10.0.18.8
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n1
+  label: R2
+  node_definition: iol-xe
+  x: 40
+  y: -120
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R2
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.2 255.255.255.255
+      !
+      interface Ethernet0/0
+       description AREA0-LAN
+       ip address 10.0.123.2 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-R3
+       ip address 10.0.23.2 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/2
+       description TO-R4
+       ip address 10.0.24.2 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n2
+  label: R3
+  node_definition: iol-xe
+  x: 40
+  y: 120
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R3
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.3 255.255.255.255
+      !
+      interface Ethernet0/0
+       description AREA0-LAN
+       ip address 10.0.123.3 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-R2
+       ip address 10.0.23.3 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/2
+       description TO-R5
+       ip address 10.0.35.3 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n3
+  label: R4
+  node_definition: iol-xe
+  x: 320
+  y: -120
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R4
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.4 255.255.255.255
+      !
+      interface Loopback1
+       ip address 10.4.0.1 255.255.255.0
+      !
+      interface Loopback2
+       ip address 10.4.1.1 255.255.255.0
+      !
+      interface Loopback3
+       ip address 10.4.2.1 255.255.255.0
+      !
+      interface Loopback4
+       ip address 10.4.3.1 255.255.255.0
+      !
+      interface Loopback10
+       ip address 192.168.4.1 255.255.255.0
+      !
+      interface Ethernet0/0
+       description TO-R2
+       ip address 10.0.24.4 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n4
+  label: R5
+  node_definition: iol-xe
+  x: 320
+  y: 120
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R5
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.5 255.255.255.255
+      !
+      interface Ethernet0/0
+       description TO-R3
+       ip address 10.0.35.5 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-R6
+       ip address 10.0.56.5 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n5
+  label: R6
+  node_definition: iol-xe
+  x: 560
+  y: 120
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R6
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.6 255.255.255.255
+      !
+      interface Ethernet0/0
+       description TO-R5
+       ip address 10.0.56.6 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-R7
+       ip address 10.0.67.6 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n6
+  label: R7
+  node_definition: iol-xe
+  x: 800
+  y: 120
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R7
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.7 255.255.255.255
+      !
+      interface Ethernet0/0
+       description TO-R6
+       ip address 10.0.67.7 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n7
+  label: R8
+  node_definition: iol-xe
+  x: -600
+  y: 0
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R8
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.8 255.255.255.255
+      !
+      interface Loopback1
+       ip address 172.16.0.1 255.255.255.0
+      !
+      interface Loopback2
+       ip address 172.16.1.1 255.255.255.0
+      !
+      interface Loopback3
+       ip address 172.16.2.1 255.255.255.0
+      !
+      interface Loopback4
+       ip address 172.16.3.1 255.255.255.0
+      !
+      interface Ethernet0/0
+       description TO-R1
+       ip address 10.0.18.8 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      ip route 0.0.0.0 0.0.0.0 10.0.18.1
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n8
+  label: SW1
+  node_definition: unmanaged_switch
+  x: -120
+  y: 0
+  tags: []
+  configuration:
+  - name: default
+    content: 'mode: Bridge'
+  interfaces:
+  - id: i0
+    label: port0
+    type: physical
+    slot: 0
+  - id: i1
+    label: port1
+    type: physical
+    slot: 1
+  - id: i2
+    label: port2
+    type: physical
+    slot: 2
+  - id: i3
+    label: port3
+    type: physical
+    slot: 3
+  - id: i4
+    label: port4
+    type: physical
+    slot: 4
+  - id: i5
+    label: port5
+    type: physical
+    slot: 5
+  - id: i6
+    label: port6
+    type: physical
+    slot: 6
+  - id: i7
+    label: port7
+    type: physical
+    slot: 7
+links:
+- id: l0
+  n1: n0
+  i1: i1
+  n2: n8
+  i2: i0
+  label: R1-Ethernet0/0<->SW1-port0
+  conditioning: {}
+- id: l1
+  n1: n1
+  i1: i1
+  n2: n8
+  i2: i1
+  label: R2-Ethernet0/0<->SW1-port1
+  conditioning: {}
+- id: l2
+  n1: n2
+  i1: i1
+  n2: n8
+  i2: i2
+  label: R3-Ethernet0/0<->SW1-port2
+  conditioning: {}
+- id: l3
+  n1: n0
+  i1: i2
+  n2: n7
+  i2: i1
+  label: R1-Ethernet0/1<->R8-Ethernet0/0
+  conditioning: {}
+- id: l4
+  n1: n1
+  i1: i2
+  n2: n2
+  i2: i2
+  label: R2-Ethernet0/1<->R3-Ethernet0/1
+  conditioning: {}
+- id: l5
+  n1: n1
+  i1: i3
+  n2: n3
+  i2: i1
+  label: R2-Ethernet0/2<->R4-Ethernet0/0
+  conditioning: {}
+- id: l6
+  n1: n2
+  i1: i3
+  n2: n4
+  i2: i1
+  label: R3-Ethernet0/2<->R5-Ethernet0/0
+  conditioning: {}
+- id: l7
+  n1: n4
+  i1: i2
+  n2: n5
+  i2: i1
+  label: R5-Ethernet0/1<->R6-Ethernet0/0
+  conditioning: {}
+- id: l8
+  n1: n5
+  i1: i2
+  n2: n6
+  i2: i1
+  label: R6-Ethernet0/1<->R7-Ethernet0/0
+  conditioning: {}
+annotations:
+- type: rectangle
+  x1: -420
+  y1: -200
+  x2: 560
+  y2: 400
+  rotation: 0
+  border_radius: 12
+  border_color: '#1F77B4FF'
+  border_style: ''
+  color: '#1F77B418'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: -410
+  y1: -195
+  text_content: OSPF AREA 0
+  text_font: monospace
+  text_size: 14
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: rectangle
+  x1: 240
+  y1: -220
+  x2: 180
+  y2: 170
+  rotation: 0
+  border_radius: 12
+  border_color: '#2CA02CFF'
+  border_style: ''
+  color: '#2CA02C18'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: 250
+  y1: -215
+  text_content: AREA 10
+  text_font: monospace
+  text_size: 14
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#2CA02CFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: rectangle
+  x1: 240
+  y1: 40
+  x2: 420
+  y2: 170
+  rotation: 0
+  border_radius: 12
+  border_color: '#FF7F0EFF'
+  border_style: ''
+  color: '#FF7F0E18'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: 250
+  y1: 45
+  text_content: AREA 20
+  text_font: monospace
+  text_size: 14
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#FF7F0EFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: rectangle
+  x1: 720
+  y1: 40
+  x2: 180
+  y2: 170
+  rotation: 0
+  border_radius: 12
+  border_color: '#9467BDFF'
+  border_style: ''
+  color: '#9467BD18'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: 730
+  y1: 45
+  text_content: AREA 30
+  text_font: monospace
+  text_size: 14
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#9467BDFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: rectangle
+  x1: -700
+  y1: -120
+  x2: 220
+  y2: 240
+  rotation: 0
+  border_radius: 12
+  border_color: '#7F7F7FFF'
+  border_style: 4,2
+  color: '#7F7F7F18'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: -690
+  y1: -115
+  text_content: EXTERNAL (no OSPF)
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#7F7F7FFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -250
+  y1: 40
+  text_content: 10.0.123.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -500
+  y1: 30
+  text_content: 10.0.18.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 60
+  y1: -10
+  text_content: 10.0.23.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 160
+  y1: -150
+  text_content: 10.0.24.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 160
+  y1: 150
+  text_content: 10.0.35.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 410
+  y1: 150
+  text_content: 10.0.56.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 650
+  y1: 150
+  text_content: 10.0.67.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -420
+  y1: 230
+  text_content: 'Loopback0 on Rn = 10.255.0.n/32   |   link hosts: .n on 10.0.XY.0/24   |   all routers IOL-XE'
+  text_font: monospace
+  text_size: 11
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -420
+  y1: 255
+  text_content: 'Tasks, rules and scoring: open the Lab Notes tab (CCIE EI style, 3h, 70% to pass)'
+  text_font: monospace
+  text_size: 11
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
