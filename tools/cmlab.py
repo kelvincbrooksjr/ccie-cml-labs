@@ -520,6 +520,28 @@ def cmd_delete(a):
     print(f"deleted '{lab['lab_title']}'")
 
 
+def cmd_mcp(a):
+    """stdio MCP proxy to the CML server's built-in /mcp endpoint, for Claude Code (.mcp.json).
+
+    Credentials come from the same place as every other command (env, cmlab.local.yaml,
+    keychain). The auth header is passed to mcp-remote through an environment variable,
+    so the password never appears on a command line.
+    """
+    import shutil
+    st = load_settings()
+    npx = shutil.which("npx") or next((p for p in ("/opt/homebrew/bin/npx", "/usr/local/bin/npx")
+                                       if os.path.exists(p)), None)
+    if not npx:
+        raise CmlError("npx not found: install Node.js 18+ (needed for mcp-remote)")
+    env = dict(os.environ)
+    token = base64.b64encode(f"{st['user']}:{st['password']}".encode()).decode()
+    env["CML_MCP_AUTH"] = f"Basic {token}"
+    if not st["verify"]:
+        env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
+    os.execve(npx, [npx, "-y", "mcp-remote", f"{st['base']}/mcp",
+                    "--header", "X-Authorization:${CML_MCP_AUTH}"], env)
+
+
 def cmd_check(a):
     """Static validation of a lab folder (no CML needed) - suitable for CI."""
     ok = True
@@ -599,6 +621,8 @@ def main(argv=None):
     s = sub.add_parser("check", help="validate lab folders without touching CML (CI)")
     s.add_argument("lab_dirs", nargs="+")
     s.set_defaults(fn=cmd_check)
+
+    sub.add_parser("mcp", help="run the CML MCP proxy for Claude Code (used by .mcp.json)").set_defaults(fn=cmd_mcp)
 
     a = p.parse_args(argv)
     try:

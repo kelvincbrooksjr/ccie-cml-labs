@@ -31,11 +31,20 @@ export CML_PASS=...                             # or, on macOS, store it in the 
 alias cmlab='.venv/bin/python tools/cmlab.py'
 ```
 
+### Claude Code
+
+The repo includes Claude Code project files:
+- `CLAUDE.md` holds the repo rules: no spoilers, the grader's score is final, and personal work stays local.
+- `.claude/skills/grade-lab` adds the `/grade-lab` command.
+- `.mcp.json` adds a `cml` MCP server that gives Claude direct access to your CML devices.
+
+The MCP server runs `cmlab mcp`, so it uses the same credentials as the CLI. It needs Node.js 18+ (for `npx mcp-remote`) and the `.venv` from the step above. Approve the `cml` server when Claude Code asks, then check it with `/mcp`.
+
 | Command | What it does |
 |---|---|
 | `cmlab list` | List labs on the server |
 | `cmlab load labs/ospf-multiarea --start` | Import the lab and boot it |
-| `cmlab save "OSPF Multi-Area (CCIE EI)" --extract --out my-progress.yaml` | Save your progress: pull running configs and write an importable YAML |
+| `cmlab save "OSPF Multi-Area (CCIE EI)" --extract --out ospf-progress.yaml` | Save your progress: pull running configs and write an importable YAML (`*progress*.yaml` is gitignored) |
 | `cmlab grade labs/ospf-multiarea --lab "OSPF Multi-Area (CCIE EI)"` | Grade the running lab. Writes `attempts/<timestamp>/report.md`, `results.json` and `configs/` |
 | `cmlab grade ... --task 2.3` | Re-grade a single task |
 | `cmlab check labs/*` | Validate lab folders offline (good for CI) |
@@ -57,4 +66,4 @@ alias cmlab='.venv/bin/python tools/cmlab.py'
    cmlab load labs/<name> --start --wait --title "<name> [blank]"
    cmlab grade labs/<name> --lab "<name> [blank]"        # should be ~0%
    ```
-6. `cmlab check labs/<name>` before you commit.
+6. `cmlab check labs/<name>` before you commit. CI runs the same check, and fails if anything under `attempts/` or a progress file is committed.

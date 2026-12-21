@@ -2,9 +2,7 @@
 __pycache__/
 cmlab.local.yaml
 labs/*/attempts/
-*.progress.yaml
+# personal work: saved progress files and grading attempts/critiques
+*progress*.yaml
 .claude/settings.local.json
 .DS_Store
-# local MCP wiring (machine-specific; see README)
-.mcp.json
-.claude/cml-mcp.sh

@@ -1,0 +1,15 @@
+name: check labs
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt
+      - run: python tools/cmlab.py check labs/*/
+      - name: no personal files committed
+        run: |
+          if git ls-files | grep -E '(^|/)attempts/|progress.*\.yaml$|cmlab\.local\.yaml$|settings\.local\.json$'; then
+            echo "personal files are tracked"; exit 1; fi
