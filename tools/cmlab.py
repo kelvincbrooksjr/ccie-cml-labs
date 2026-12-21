@@ -33,6 +33,52 @@ except ImportError:  # pragma: no cover
     sys.exit("cmlab needs 'requests' and 'pyyaml': pip install -r requirements.txt")
 
 REPO = Path(__file__).resolve().parent.parent
+
+# --------------------------------------------------------------------------- capacity model
+# CML licenses cap the number of *running* nodes. Unmanaged switches and external
+# connectors are free; every other node (routers, switches, servers, hosts) counts.
+NO_LICENSE = {"unmanaged_switch", "external_connector"}
+# Smallest CML edition that can run a lab, by licensed node count (check Cisco for current limits).
+TIERS = [("Free", 5), ("Personal", 20), ("Personal Plus", 40)]
+TIER_ABOVE = "Enterprise / Higher-Ed"
+# Default RAM (MB) allocated per node type, from CML 2.10 node definitions. The allocation is
+# a ceiling: IOL nodes typically use well under their allocation.
+NODE_RAM_MB = {
+    "iol-xe": 1024, "iol-xe-serial-4eth": 1024, "ioll2-xe": 1024, "iosv": 512, "iosvl2": 768,
+    "csr1000v": 3072, "cat8000v": 4096, "iosxrv9000": 20480, "xrd": 3072, "frr": 256,
+    "nxosv9000": 12288, "cat9000v-uadp": 18432, "cat9000v-q200": 12288, "asav": 2048,
+    "ftdv": 8192, "alpine": 512, "server": 128, "desktop": 512, "ubuntu": 2048,
+    "net-tools": 512, "dnsmasq": 512, "nginx": 256, "radius": 512, "tacplus": 512, "syslog": 512,
+    "wan_emulator": 512, "unmanaged_switch": 0, "external_connector": 0,
+}
+RUNNING_STATES = {"BOOTED", "STARTED", "QUEUED"}
+
+
+def tier_for(licensed: int) -> str:
+    for name, cap in TIERS:
+        if licensed <= cap:
+            return name
+    return TIER_ABOVE
+
+
+def topo_footprint(topo: dict) -> dict:
+    """Resource footprint of a lab.yaml topology (works offline)."""
+    nodes = topo.get("nodes", [])
+    licensed = [n for n in nodes if n.get("node_definition") not in NO_LICENSE]
+    ram = 0
+    unknown = set()
+    for n in nodes:
+        d = n.get("node_definition")
+        r = n.get("ram") or NODE_RAM_MB.get(d)
+        if r is None:
+            unknown.add(d)
+        else:
+            ram += r
+    types: dict[str, int] = {}
+    for n in licensed:
+        types[n["node_definition"]] = types.get(n["node_definition"], 0) + 1
+    return {"licensed": len(licensed), "total": len(nodes), "tier": tier_for(len(licensed)),
+            "ram_gb": round(ram / 1024, 1), "types": types, "unknown_ram": sorted(unknown)}
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 IOS_FAMILY = ("iol", "ios", "csr", "cat8", "cat9", "xr")
 
@@ -66,7 +112,9 @@ def load_settings() -> dict:
     if not verify:
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
     host = host if host.startswith("http") else f"https://{host}"
-    return {"base": host.rstrip("/"), "user": user, "password": password, "verify": verify}
+    node_limit = os.environ.get("CML_NODE_LIMIT") or cfg.get("node_limit")
+    return {"base": host.rstrip("/"), "user": user, "password": password, "verify": verify,
+            "node_limit": node_limit}
 
 
 # --------------------------------------------------------------------------- REST API
@@ -124,10 +172,52 @@ class Cml:
         raise CmlError(f"lab {lab_id} did not finish booting within {timeout}s")
 
     def extract_configs(self, lab_id: str):
-        self.req("PUT", f"labs/{lab_id}/extract_configuration", timeout=600)
+        """Pull running configs into the lab, node by node (the lab-wide endpoint 404s on CML 2.10).
+        Nodes that don't support extraction (e.g. plain servers) or aren't running are skipped."""
+        skipped = []
+        for n in self.nodes(lab_id):
+            if n.get("node_definition") in NO_LICENSE or n.get("state") != "BOOTED":
+                continue
+            try:
+                self.req("PUT", f"labs/{lab_id}/nodes/{n['id']}/extract_configuration", timeout=300)
+            except CmlError:
+                skipped.append(n["label"])
+        if skipped:
+            print(f"  note: could not extract configs from {', '.join(skipped)} (not supported by that node type)")
 
     def nodes(self, lab_id: str) -> list[dict]:
         return self.req("GET", f"labs/{lab_id}/nodes", params={"data": "true"}).json()
+
+    def stop(self, lab_id: str):
+        self.req("PUT", f"labs/{lab_id}/stop", timeout=600)
+
+    def node_limit(self) -> int | None:
+        """Licensed running-node capacity. Override with CML_NODE_LIMIT / node_limit in cmlab.local.yaml."""
+        if self.s.get("node_limit"):
+            return int(self.s["node_limit"])
+        try:
+            lic = self.req("GET", "licensing").json()
+        except CmlError:
+            return None
+        total = 0
+        for f in lic.get("features", []):
+            if f.get("status") not in (None, "IN_COMPLIANCE"):
+                continue
+            m = re.search(r"(\d+)\s+nodes", f.get("description", ""))
+            if m:
+                total += int(m.group(1)) * max(1, int(f.get("in_use") or 1))
+            elif "node" in f.get("name", "").lower():
+                total += int(f.get("in_use") or 0)
+        return total or None
+
+    def usage(self) -> list[dict]:
+        """Per-lab running licensed node counts."""
+        out = []
+        for lab in self.labs():
+            ns = self.nodes(lab["id"]) if lab["state"] != "DEFINED_ON_CORE" else []
+            running = [n for n in ns if n.get("state") in RUNNING_STATES and n.get("node_definition") not in NO_LICENSE]
+            out.append({"lab": lab, "running": len(running)})
+        return out
 
 
 # --------------------------------------------------------------------------- MCP (device CLI)
@@ -466,6 +556,10 @@ def cmd_load(a):
                 set_node_config_text(node, merge_solution(node_config_text(node), f.read_text()))
         title = a.title or f"{title} [solution]"
     cml = Cml(load_settings())
+    fp = topo_footprint(topo)
+    print(f"footprint: {fp['licensed']} licensed nodes ({fp['tier']} edition or higher), ~{fp['ram_gb']} GB RAM allocated")
+    if a.start:
+        ensure_capacity(cml, fp["licensed"], a.make_room, Path(a.save_dir))
     res = cml.import_yaml(dump_yaml(normalize_for_import(topo)), title=title)
     lab_id = res["id"]
     for w in res.get("warnings", []) or []:
@@ -484,6 +578,124 @@ def cmd_load(a):
             else:
                 print("all nodes booted")
     return lab_id
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "lab"
+
+
+def save_lab(cml: Cml, lab: dict, out: Path, extract: bool):
+    if extract and lab["state"] == "STARTED":
+        cml.extract_configs(lab["id"])
+    topo = clean_topology(cml.download(lab["id"]))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(dump_yaml(topo))
+    return out
+
+
+def save_and_stop(cml: Cml, lab: dict, save_dir: Path | None):
+    if save_dir is not None:
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M")
+        out = save_lab(cml, lab, save_dir / f"{slug(lab['lab_title'])}-{stamp}.yaml", extract=True)
+        print(f"  saved '{lab['lab_title']}' -> {out}")
+    if lab["state"] == "STARTED":
+        cml.stop(lab["id"])
+        print(f"  stopped '{lab['lab_title']}'")
+
+
+def ensure_capacity(cml: Cml, need: int, make_room: bool, save_dir: Path | None, exclude: str | None = None):
+    """Make sure `need` licensed nodes can start; optionally save+stop other labs to free them."""
+    limit = cml.node_limit()
+    if not limit:
+        print("note: could not read the license node limit; skipping capacity check")
+        return
+    usage = [u for u in cml.usage() if u["lab"]["id"] != exclude]
+    used = sum(u["running"] for u in usage)
+    free = limit - used
+    if need <= free:
+        print(f"capacity: need {need} nodes, {free}/{limit} free")
+        return
+    running = sorted((u for u in usage if u["running"]), key=lambda u: -u["running"])
+    if need > limit:
+        raise CmlError(f"lab needs {need} licensed nodes but this server is licensed for {limit}; "
+                       f"it needs a larger CML edition ({tier_for(need)})")
+    if not make_room:
+        names = ", ".join(f"'{u['lab']['lab_title']}' ({u['running']})" for u in running)
+        raise CmlError(f"lab needs {need} licensed nodes, only {free}/{limit} free. Running: {names}. "
+                       "Stop some (cmlab stop <lab>) or re-run with --make-room to save and stop them automatically")
+    for u in running:
+        if free >= need:
+            break
+        print(f"making room: saving and stopping '{u['lab']['lab_title']}' ({u['running']} nodes)")
+        save_and_stop(cml, u["lab"], save_dir)
+        free += u["running"]
+
+
+def cmd_status(a):
+    cml = Cml(load_settings())
+    limit = cml.node_limit()
+    usage = cml.usage()
+    used = sum(u["running"] for u in usage)
+    print(f"license: {used}/{limit or '?'} licensed nodes running" + (f", {limit - used} free" if limit else ""))
+    try:
+        st = cml.req("GET", "system_stats").json().get("all", {})
+        mem = st.get("memory", {})
+        print(f"host:    {st['cpu']['count']} CPUs ({st['cpu']['percent']}% busy), "
+              f"RAM {mem['free'] / 2**30:.1f}/{mem['total'] / 2**30:.1f} GB free")
+    except (CmlError, KeyError):
+        pass
+    for u in usage:
+        l = u["lab"]
+        print(f"  {l['state']:<16} {u['running']:>2} running  {l['lab_title']}")
+
+
+def cmd_stop(a):
+    cml = Cml(load_settings())
+    if a.all:
+        labs = [l for l in cml.labs() if a.include_stopped or l["state"] == "STARTED"]
+    else:
+        labs = [cml.resolve(r) for r in a.labs]
+    if not labs:
+        print("nothing to stop")
+    save_dir = None if a.no_save else Path(a.save_dir)
+    for lab in labs:
+        print(f"'{lab['lab_title']}' ({lab['state']})")
+        save_and_stop(cml, lab, save_dir)
+
+
+CATALOG_START, CATALOG_END = "<!-- catalog:start -->", "<!-- catalog:end -->"
+
+
+def catalog_table(root: Path) -> str:
+    rows = ["| Lab | Level | Topics | Time | Points | Licensed nodes | Min. CML edition | RAM (alloc.) |",
+            "|---|---|---|---|---|---|---|---|"]
+    for d in sorted(p for p in (root / "labs").iterdir() if (p / "lab.yaml").exists()):
+        topo = yaml.safe_load((d / "lab.yaml").read_text())
+        meta = yaml.safe_load((d / "meta.yaml").read_text()) if (d / "meta.yaml").exists() else {}
+        g = yaml.safe_load((d / "grading.yaml").read_text()) if (d / "grading.yaml").exists() else {}
+        fp = topo_footprint(topo)
+        pts = sum(t.get("points", 0) for t in g.get("tasks", []))
+        rows.append(f"| [{d.name}](labs/{d.name}) | {meta.get('level', '?')} | {', '.join(meta.get('topics', []))} "
+                    f"| {meta.get('time', '?')} | {pts} | {fp['licensed']} | {fp['tier']} | {fp['ram_gb']} GB |")
+    return "\n".join(rows)
+
+
+def render_readme(root: Path) -> tuple[str, str]:
+    readme = (root / "README.md").read_text()
+    i, j = readme.find(CATALOG_START), readme.find(CATALOG_END)
+    if i < 0 or j < 0:
+        raise CmlError("README.md has no catalog markers")
+    new = readme[: i + len(CATALOG_START)] + "\n" + catalog_table(root) + "\n" + readme[j:]
+    return readme, new
+
+
+def cmd_catalog(a):
+    old, new = render_readme(REPO)
+    if old != new:
+        (REPO / "README.md").write_text(new)
+        print("README.md lab catalog updated")
+    else:
+        print("README.md lab catalog is up to date")
 
 
 def cmd_save(a):
@@ -579,10 +791,23 @@ def cmd_check(a):
                     problems.append(f"solution/{f.name}: no node labelled {f.stem}")
         if not (topo.get("lab", {}).get("notes") or "").strip():
             problems.append("lab.notes (task sheet) is empty")
+        if not (d / "meta.yaml").exists():
+            problems.append("no meta.yaml (level, time, topics)")
+        fp = topo_footprint(topo)
+        if fp["unknown_ram"]:
+            problems.append(f"unknown RAM for node types {fp['unknown_ram']}: add them to NODE_RAM_MB")
         print(f"{'OK ' if not problems else 'BAD'} {d}")
         for p in problems:
             print(f"    - {p}")
         ok &= not problems
+    try:
+        old, new = render_readme(REPO)
+        if old != new:
+            print("BAD README.md lab catalog is stale: run `cmlab catalog`")
+            ok = False
+    except CmlError as e:
+        print(f"BAD {e}")
+        ok = False
     sys.exit(0 if ok else 1)
 
 
@@ -598,7 +823,21 @@ def main(argv=None):
     s.add_argument("--start", action="store_true", help="start the lab after import")
     s.add_argument("--wait", action="store_true", help="with --start: wait until all nodes have booted")
     s.add_argument("--with-solution", action="store_true", help="merge solution/*.cfg into startup configs (authors: verify grading)")
+    s.add_argument("--make-room", action="store_true", help="with --start: save and stop other running labs if the license node limit would be exceeded")
+    s.add_argument("--save-dir", default="saves", help="where --make-room saves labs it stops (default: saves/, gitignored)")
     s.set_defaults(fn=cmd_load)
+
+    sub.add_parser("status", help="license node usage, host capacity and running labs").set_defaults(fn=cmd_status)
+
+    s = sub.add_parser("stop", help="save (extract configs + export YAML) and stop labs")
+    s.add_argument("labs", nargs="*", help="lab ids or exact titles")
+    s.add_argument("--all", action="store_true", help="every running lab")
+    s.add_argument("--include-stopped", action="store_true", help="with --all: also export labs that are already stopped")
+    s.add_argument("--save-dir", default="saves", help="export folder (default: saves/, gitignored)")
+    s.add_argument("--no-save", action="store_true", help="stop without exporting")
+    s.set_defaults(fn=cmd_stop)
+
+    sub.add_parser("catalog", help="regenerate the lab table in README.md from labs/*").set_defaults(fn=cmd_catalog)
 
     s = sub.add_parser("save", help="export a CML lab to a clean YAML file")
     s.add_argument("lab", help="lab id or exact title")

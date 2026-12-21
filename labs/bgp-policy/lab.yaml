@@ -1,0 +1,1187 @@
+lab:
+  title: BGP Policy (CCIE EI)
+  version: 0.1.0
+  description: 'CCIE Enterprise Infrastructure style BGP lab: route reflection with dynamic neighbors, session security, allowas-in, local preference, conditional default, aggregation with unsuppress, no-transit, provider communities, no-export, maximum-prefix.'
+  notes: |
+    # BGP Policy: CCIE EI Practice Lab
+
+    **Time:** 3 hours · **Points:** 36 · **Pass:** 70% · **Devices:** R1–R9 (IOL-XE) · **CML:** 9 licensed nodes (Personal edition or higher)
+
+    ## Scenario
+
+    You run **AS 65001** (R1–R4). It has two internet providers:
+    - **ISP-A** (AS 100, R5), connected to R2.
+    - **ISP-B** (AS 200, R6), connected to R3.
+
+    Both providers connect to **AS 300** (R7), which stands in for the rest of the internet.
+
+    Two branch sites share **AS 65100**: R8 is a customer of ISP-A and R9 is a customer of ISP-B.
+
+    ## General rules
+
+    These apply to every task. Breaking one fails the task where it happens.
+
+    1. All IP addressing, and OSPF inside AS 65001 (R1–R4), are already configured. Don't change them. The OSPF domain must carry only AS 65001's internal links and Loopback0s.
+    2. **R5, R6 and R7 are provider routers.** Don't configure them. You may run show commands on them.
+    3. Don't use static routes, redistribution into BGP, or the `weight` attribute.
+    4. Every BGP router ID is the router's Loopback0 address.
+    5. Inside AS 65001, BGP sessions use Loopback0 addresses.
+    6. Tasks are graded all-or-nothing. Some tasks interact, so read the whole lab before you start.
+
+    ## Addressing
+
+    | Link | Subnet | Hosts |
+    |---|---|---|
+    | R1–R2, R1–R3, R1–R4, R2–R3 | 10.0.12.0/24, 10.0.13.0/24, 10.0.14.0/24, 10.0.23.0/24 | .n = Rn |
+    | R2–R5 (ISP-A) | 100.64.25.0/24 | R2 .2, R5 .5 |
+    | R3–R6 (ISP-B) | 100.64.36.0/24 | R3 .3, R6 .6 |
+    | R5–R7, R6–R7 | 100.64.57.0/24, 100.64.67.0/24 | .n = Rn |
+    | R5–R8, R6–R9 | 100.64.58.0/24, 100.64.69.0/24 | .n = Rn |
+
+    | Router | Prefixes |
+    |---|---|
+    | R1–R9 | Loopback0 10.255.0.n/32 |
+    | R4 | Loopback1–4: 10.100.0.0/24–10.100.3.0/24. Loopback99: 10.100.99.0/24 (management) |
+    | R5 / R6 | Loopback1: 172.16.100.0/24 / 172.16.200.0/24 (already advertised in BGP) |
+    | R7 | Loopback1: 198.51.100.0/24. Loopback2: 203.0.113.0/24 (already advertised in BGP) |
+    | R8 / R9 | Loopback1: 10.200.8.0/24 / 10.200.9.0/24 |
+
+    ## Section 1: Sessions
+
+    **Task 1.1: iBGP design (3 pts).**
+    - Build iBGP in AS 65001 with R1 as the only route reflector. R2, R3 and R4 are its clients.
+    - There must be no iBGP sessions between the clients.
+    - R1 must not have a separate neighbor statement for each client: any future router with a Loopback0 in 10.255.0.0/24 must be able to peer with R1 without any change to R1.
+
+    **Task 1.2: Usable external routes (2 pts).**
+    - Every router in AS 65001 must install the routes learned from ISP-A and ISP-B in its routing table.
+    - Don't advertise 100.64.25.0/24 or 100.64.36.0/24 into OSPF or BGP.
+
+    **Task 1.3: ISP-A session (2 pts).** Bring up eBGP between R2 and ISP-A. ISP-A requires MD5 authentication with the password `ISPA-BGP`.
+
+    **Task 1.4: ISP-B session (2 pts).** Bring up eBGP between R3 and ISP-B. ISP-B discards BGP packets from customers unless they arrive with an IP TTL of 255. Use a mechanism that also protects R3 from BGP packets sent from more than one hop away.
+
+    **Task 1.5: Branch sites (3 pts).**
+    - Configure R8 and R9 in AS 65100. R8 peers with ISP-A and R9 peers with ISP-B, and each advertises its Loopback1 network.
+    - 10.200.8.0/24 and 10.200.9.0/24 must be able to reach each other.
+    - The providers won't change anything for you.
+
+    ## Section 2: Outbound traffic
+
+    **Task 2.1: Exit selection (4 pts).**
+    - Traffic from AS 65001 to any destination must leave through ISP-A.
+    - The one exception: destinations **originated by AS 200 itself** must leave through ISP-B.
+    - If either provider session fails, all traffic must use the other one.
+    - Configure this policy on R2 and R3 only.
+
+    **Task 2.2: Conditional default (3 pts).**
+    - R2 must advertise a default route to R1, and R1 must pass it on to the other routers in AS 65001.
+    - R2 may advertise the default only while it has 172.16.100.0/24 **in its routing table**.
+    - Don't use `network 0.0.0.0` or a static default route.
+
+    ## Section 3: Inbound traffic and route hygiene
+
+    **Task 3.1: Aggregation (3 pts).**
+    - The providers must receive R4's Loopback1–4 networks only as a single 10.100.0.0/22. Task 3.2 is the only exception.
+    - Routers inside AS 65001 must keep the individual /24s.
+    - The /22 must be withdrawn automatically if all four /24s disappear.
+
+    **Task 3.2: Traffic-engineering exception (2 pts).** R2 must also advertise 10.100.3.0/24 to ISP-A, in addition to the /22. R3 must not advertise 10.100.3.0/24 to ISP-B.
+
+    **Task 3.3: No transit (3 pts).** AS 65001 must never carry traffic between other ASes. The providers may receive only prefixes from AS 65001's own address block, 10.100.0.0/16 (as limited by Tasks 3.1, 3.2 and 3.5).
+
+    **Task 3.4: Inbound path preference (3 pts).**
+    - ISP-B must prefer to reach 10.100.0.0/22 **through AS 300** rather than over its direct link to R3. The direct link must stay available as a backup.
+    - ISP-B's routing policy guide says: "Routes received from customers carrying community `200:80` get local preference 80."
+    - Don't change the AS path.
+
+    **Task 3.5: Management prefix (3 pts).**
+    - R4 must advertise 10.100.99.0/24 into BGP. Every router in AS 65001 must learn it, and it must never be advertised outside AS 65001.
+    - Implement this on R4 only. Session-level settings needed on other routers are allowed.
+
+    ## Section 4: Protection and verification
+
+    **Task 4.1: Prefix limit (2 pts).**
+    - R2 must accept at most **20** prefixes from ISP-A, and log a warning at **80%**.
+    - If the limit is exceeded, the session must recover by itself after **5 minutes**.
+
+    **Task 4.2: End-to-end (1 pt).** These must succeed, sourced from the stated interfaces:
+    - R4 Loopback1 to 198.51.100.1
+    - R4 Loopback1 to 172.16.200.1
+    - R8 Loopback1 to 10.200.9.1
+    - R7 Loopback1 to 10.100.99.1 must **fail**
+nodes:
+- id: n0
+  label: R1
+  node_definition: iol-xe
+  x: 0
+  y: 0
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R1
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.1 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/0
+       description TO-R2
+       ip address 10.0.12.1 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-R3
+       ip address 10.0.13.1 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/2
+       description TO-R4
+       ip address 10.0.14.1 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.1
+       passive-interface Loopback0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n1
+  label: R2
+  node_definition: iol-xe
+  x: -200
+  y: -140
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R2
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.2 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/0
+       description TO-R1
+       ip address 10.0.12.2 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-R3
+       ip address 10.0.23.2 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/2
+       description TO-ISP-A-R5
+       ip address 100.64.25.2 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.2
+       passive-interface Loopback0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n2
+  label: R3
+  node_definition: iol-xe
+  x: 200
+  y: -140
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R3
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.3 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/0
+       description TO-R1
+       ip address 10.0.13.3 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-R2
+       ip address 10.0.23.3 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/2
+       description TO-ISP-B-R6
+       ip address 100.64.36.3 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.3
+       passive-interface Loopback0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n3
+  label: R4
+  node_definition: iol-xe
+  x: 0
+  y: 160
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R4
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.4 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Loopback1
+       ip address 10.100.0.1 255.255.255.0
+      !
+      interface Loopback2
+       ip address 10.100.1.1 255.255.255.0
+      !
+      interface Loopback3
+       ip address 10.100.2.1 255.255.255.0
+      !
+      interface Loopback4
+       ip address 10.100.3.1 255.255.255.0
+      !
+      interface Loopback99
+       ip address 10.100.99.1 255.255.255.0
+      !
+      interface Ethernet0/0
+       description TO-R1
+       ip address 10.0.14.4 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.4
+       passive-interface Loopback0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n4
+  label: R5
+  node_definition: iol-xe
+  x: -400
+  y: -340
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R5
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.5 255.255.255.255
+      !
+      interface Loopback1
+       ip address 172.16.100.1 255.255.255.0
+      !
+      interface Ethernet0/0
+       description TO-AS65001-R2
+       ip address 100.64.25.5 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-AS300-R7
+       ip address 100.64.57.5 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/2
+       description TO-BRANCH-R8
+       ip address 100.64.58.5 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router bgp 100
+       bgp router-id 10.255.0.5
+       bgp log-neighbor-changes
+       neighbor 100.64.25.2 remote-as 65001
+       neighbor 100.64.25.2 description CUSTOMER-AS65001
+       neighbor 100.64.25.2 password ISPA-BGP
+       neighbor 100.64.57.7 remote-as 300
+       neighbor 100.64.57.7 description UPSTREAM-AS300
+       neighbor 100.64.58.8 remote-as 65100
+       neighbor 100.64.58.8 description CUSTOMER-BRANCH
+       network 172.16.100.0 mask 255.255.255.0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n5
+  label: R6
+  node_definition: iol-xe
+  x: 400
+  y: -340
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R6
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.6 255.255.255.255
+      !
+      interface Loopback1
+       ip address 172.16.200.1 255.255.255.0
+      !
+      interface Ethernet0/0
+       description TO-AS65001-R3
+       ip address 100.64.36.6 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-AS300-R7
+       ip address 100.64.67.6 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/2
+       description TO-BRANCH-R9
+       ip address 100.64.69.6 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      ip bgp-community new-format
+      ip community-list standard CUST-LP80 permit 200:80
+      !
+      route-map FROM-CUSTOMER permit 10
+       match community CUST-LP80
+       set local-preference 80
+      route-map FROM-CUSTOMER permit 20
+      !
+      router bgp 200
+       bgp router-id 10.255.0.6
+       bgp log-neighbor-changes
+       neighbor 100.64.36.3 remote-as 65001
+       neighbor 100.64.36.3 description CUSTOMER-AS65001
+       neighbor 100.64.36.3 ttl-security hops 1
+       neighbor 100.64.36.3 route-map FROM-CUSTOMER in
+       neighbor 100.64.67.7 remote-as 300
+       neighbor 100.64.67.7 description UPSTREAM-AS300
+       neighbor 100.64.69.9 remote-as 65100
+       neighbor 100.64.69.9 description CUSTOMER-BRANCH
+       neighbor 100.64.69.9 route-map FROM-CUSTOMER in
+       network 172.16.200.0 mask 255.255.255.0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n6
+  label: R7
+  node_definition: iol-xe
+  x: 0
+  y: -480
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R7
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.7 255.255.255.255
+      !
+      interface Loopback1
+       ip address 198.51.100.1 255.255.255.0
+      !
+      interface Loopback2
+       ip address 203.0.113.1 255.255.255.0
+      !
+      interface Ethernet0/0
+       description TO-AS100-R5
+       ip address 100.64.57.7 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-AS200-R6
+       ip address 100.64.67.7 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router bgp 300
+       bgp router-id 10.255.0.7
+       bgp log-neighbor-changes
+       bgp bestpath compare-routerid
+       neighbor 100.64.57.5 remote-as 100
+       neighbor 100.64.67.6 remote-as 200
+       network 198.51.100.0 mask 255.255.255.0
+       network 203.0.113.0 mask 255.255.255.0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n7
+  label: R8
+  node_definition: iol-xe
+  x: -640
+  y: -340
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R8
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.8 255.255.255.255
+      !
+      interface Loopback1
+       ip address 10.200.8.1 255.255.255.0
+      !
+      interface Ethernet0/0
+       description TO-ISP-A-R5
+       ip address 100.64.58.8 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n8
+  label: R9
+  node_definition: iol-xe
+  x: 640
+  y: -340
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R9
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.9 255.255.255.255
+      !
+      interface Loopback1
+       ip address 10.200.9.1 255.255.255.0
+      !
+      interface Ethernet0/0
+       description TO-ISP-B-R6
+       ip address 100.64.69.9 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+links:
+- id: l0
+  n1: n0
+  i1: i1
+  n2: n1
+  i2: i1
+  label: R1-Ethernet0/0<->R2-Ethernet0/0
+  conditioning: {}
+- id: l1
+  n1: n0
+  i1: i2
+  n2: n2
+  i2: i1
+  label: R1-Ethernet0/1<->R3-Ethernet0/0
+  conditioning: {}
+- id: l2
+  n1: n0
+  i1: i3
+  n2: n3
+  i2: i1
+  label: R1-Ethernet0/2<->R4-Ethernet0/0
+  conditioning: {}
+- id: l3
+  n1: n1
+  i1: i2
+  n2: n2
+  i2: i2
+  label: R2-Ethernet0/1<->R3-Ethernet0/1
+  conditioning: {}
+- id: l4
+  n1: n1
+  i1: i3
+  n2: n4
+  i2: i1
+  label: R2-Ethernet0/2<->R5-Ethernet0/0
+  conditioning: {}
+- id: l5
+  n1: n2
+  i1: i3
+  n2: n5
+  i2: i1
+  label: R3-Ethernet0/2<->R6-Ethernet0/0
+  conditioning: {}
+- id: l6
+  n1: n4
+  i1: i2
+  n2: n6
+  i2: i1
+  label: R5-Ethernet0/1<->R7-Ethernet0/0
+  conditioning: {}
+- id: l7
+  n1: n5
+  i1: i2
+  n2: n6
+  i2: i2
+  label: R6-Ethernet0/1<->R7-Ethernet0/1
+  conditioning: {}
+- id: l8
+  n1: n4
+  i1: i3
+  n2: n7
+  i2: i1
+  label: R5-Ethernet0/2<->R8-Ethernet0/0
+  conditioning: {}
+- id: l9
+  n1: n5
+  i1: i3
+  n2: n8
+  i2: i1
+  label: R6-Ethernet0/2<->R9-Ethernet0/0
+  conditioning: {}
+annotations:
+- type: rectangle
+  x1: -300
+  y1: -220
+  x2: 600
+  y2: 470
+  rotation: 0
+  border_radius: 12
+  border_color: '#1F77B4FF'
+  border_style: ''
+  color: '#1F77B418'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: -290
+  y1: -215
+  text_content: AS 65001 (yours)  OSPF underlay, iBGP
+  text_font: monospace
+  text_size: 14
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -290
+  y1: 225
+  text_content: R1 = route reflector
+  text_font: monospace
+  text_size: 11
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: rectangle
+  x1: -480
+  y1: -420
+  x2: 170
+  y2: 170
+  rotation: 0
+  border_radius: 12
+  border_color: '#2CA02CFF'
+  border_style: 4,2
+  color: '#2CA02C18'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: -470
+  y1: -415
+  text_content: AS 100 ISP-A
+  text_font: monospace
+  text_size: 13
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#2CA02CFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: rectangle
+  x1: 310
+  y1: -420
+  x2: 170
+  y2: 170
+  rotation: 0
+  border_radius: 12
+  border_color: '#FF7F0EFF'
+  border_style: 4,2
+  color: '#FF7F0E18'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: 320
+  y1: -415
+  text_content: AS 200 ISP-B
+  text_font: monospace
+  text_size: 13
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#FF7F0EFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: rectangle
+  x1: -90
+  y1: -560
+  x2: 180
+  y2: 150
+  rotation: 0
+  border_radius: 12
+  border_color: '#9467BDFF'
+  border_style: 4,2
+  color: '#9467BD18'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: -80
+  y1: -555
+  text_content: AS 300 transit
+  text_font: monospace
+  text_size: 13
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#9467BDFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: rectangle
+  x1: -720
+  y1: -420
+  x2: 160
+  y2: 170
+  rotation: 0
+  border_radius: 12
+  border_color: '#7F7F7FFF'
+  border_style: ''
+  color: '#7F7F7F18'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: -710
+  y1: -415
+  text_content: AS 65100 site 1
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#7F7F7FFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: rectangle
+  x1: 560
+  y1: -420
+  x2: 160
+  y2: 170
+  rotation: 0
+  border_radius: 12
+  border_color: '#7F7F7FFF'
+  border_style: ''
+  color: '#7F7F7F18'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: 570
+  y1: -415
+  text_content: AS 65100 site 2
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#7F7F7FFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -110
+  y1: -40
+  text_content: 10.0.12.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 30
+  y1: -40
+  text_content: 10.0.13.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 10
+  y1: 80
+  text_content: 10.0.14.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -60
+  y1: -170
+  text_content: 10.0.23.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -380
+  y1: -240
+  text_content: 100.64.25.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 250
+  y1: -240
+  text_content: 100.64.36.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -280
+  y1: -440
+  text_content: 100.64.57.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 130
+  y1: -440
+  text_content: 100.64.67.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -560
+  y1: -280
+  text_content: 100.64.58.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 440
+  y1: -280
+  text_content: 100.64.69.0/24
+  text_font: monospace
+  text_size: 12
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -720
+  y1: 280
+  text_content: 'Loopback0 on Rn = 10.255.0.n/32  |  link hosts: .n  |  all routers IOL-XE  |  R5, R6, R7 are provider routers: do not configure'
+  text_font: monospace
+  text_size: 11
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -720
+  y1: 305
+  text_content: 'Tasks, rules and scoring: open the Lab Notes tab (CCIE EI style, 3h, 36 pts, 70% to pass)'
+  text_font: monospace
+  text_size: 11
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5

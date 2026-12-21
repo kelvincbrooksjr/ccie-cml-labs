@@ -6,3 +6,5 @@ labs/*/attempts/
 *progress*.yaml
 .claude/settings.local.json
 .DS_Store
+# exports made by cmlab stop / load --make-room
+saves/

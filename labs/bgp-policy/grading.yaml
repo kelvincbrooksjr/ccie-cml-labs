@@ -1,0 +1,189 @@
+# Grading checks for "BGP Policy (CCIE EI)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing:
+# every check in a task must pass to earn its points.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+title: BGP Policy (CCIE EI)
+pass_mark: 70
+devices: [R1, R2, R3, R4, R5, R6, R7, R8, R9]
+
+x-anchors:
+  ping_ok: &ping_ok
+    - regex: 'Success rate is (100|80) percent'
+  ping_fail: &ping_fail
+    - regex: 'Success rate is 0 percent'
+  not_in_table: &not_in_table
+    - regex: '(Network|Subnet) not in table'
+  no_static: &no_static
+    - not_regex: '^ip route '
+  no_transit: &no_transit
+    - contains: "10.100.0.0/22"
+    - not_contains: "172.16."
+    - not_contains: "198.51.100"
+    - not_contains: "203.0.113"
+    - not_contains: "10.200."
+    - not_contains: "0.0.0.0"
+    - not_contains: "10.100.99.0"
+
+tasks:
+  - id: "1.1"
+    title: iBGP design (RR, dynamic neighbors)
+    points: 3
+    checks:
+      - {device: R1, command: show ip bgp summary, description: "R2, R3, R4 are dynamic neighbors of R1 and Established",
+         expect: [{regex: '^\*10\.255\.0\.2\s+4\s+65001\s.*\s\d+\s*$'}, {regex: '^\*10\.255\.0\.3\s+4\s+65001\s.*\s\d+\s*$'},
+                  {regex: '^\*10\.255\.0\.4\s+4\s+65001\s.*\s\d+\s*$'}, {contains: "BGP router identifier 10.255.0.1,"}]}
+      - {device: R1, command: 'show running-config | section router bgp', description: "listen range, no per-client neighbor statements",
+         expect: [{regex: 'bgp listen range 10\.255\.0\.0/24 peer-group \S+'}, {not_regex: '^ neighbor 10\.255\.0\.\d+ '}]}
+      - {device: R2, command: show ip bgp summary, description: "only iBGP peer is R1 (no client-to-client)",
+         expect: [{regex: '^10\.255\.0\.1\s+4\s+65001\s.*\s\d+\s*$'}, {not_regex: '^\*?10\.255\.0\.[34]\s'}, {contains: "BGP router identifier 10.255.0.2,"}]}
+      - {device: R3, command: show ip bgp summary, description: "only iBGP peer is R1 (no client-to-client)",
+         expect: [{regex: '^10\.255\.0\.1\s+4\s+65001\s.*\s\d+\s*$'}, {not_regex: '^\*?10\.255\.0\.[24]\s'}, {contains: "BGP router identifier 10.255.0.3,"}]}
+      - {device: R4, command: show ip bgp summary, description: "only iBGP peer is R1 (no client-to-client)",
+         expect: [{regex: '^10\.255\.0\.1\s+4\s+65001\s.*\s\d+\s*$'}, {not_regex: '^\*?10\.255\.0\.[23]\s'}, {contains: "BGP router identifier 10.255.0.4,"}]}
+      - {device: R2, command: show ip bgp 10.100.0.0/24, description: "R4's prefix is reflected by R1",
+         expect: [{contains: "Originator: 10.255.0.4"}, {contains: "Cluster list: 10.255.0.1"}]}
+
+  - id: "1.2"
+    title: Usable external routes
+    points: 2
+    checks:
+      - {device: R4, command: show ip route 198.51.100.0, description: "R4 installs Internet routes", expect: [{contains: 'Known via "bgp 65001"'}]}
+      - {device: R4, command: show ip route 172.16.200.0, description: "R4 installs ISP-B routes", expect: [{contains: 'Known via "bgp 65001"'}]}
+      - {device: R1, command: show ip route 172.16.100.0, description: "R1 installs ISP-A routes", expect: [{contains: 'Known via "bgp 65001"'}]}
+      - {device: R1, command: show ip route, description: "provider link subnets not in OSPF/BGP",
+         expect: [{not_contains: "100.64.25.0"}, {not_contains: "100.64.36.0"}]}
+      - {device: R4, command: show ip route, description: "provider link subnets not in OSPF/BGP",
+         expect: [{not_contains: "100.64.25.0"}, {not_contains: "100.64.36.0"}]}
+
+  - id: "1.3"
+    title: ISP-A session (MD5)
+    points: 2
+    checks:
+      - {device: R2, command: 'show ip bgp neighbors 100.64.25.5 | include BGP state', description: "session Established",
+         expect: [{contains: "BGP state = Established"}]}
+      - {device: R2, command: 'show running-config | section router bgp', description: "MD5 password configured",
+         expect: [{regex: 'neighbor 100\.64\.25\.5 password'}]}
+
+  - id: "1.4"
+    title: ISP-B session (GTSM)
+    points: 2
+    checks:
+      - {device: R3, command: 'show ip bgp neighbors 100.64.36.6 | include BGP state', description: "session Established",
+         expect: [{contains: "BGP state = Established"}]}
+      - {device: R3, command: 'show running-config | section router bgp', description: "TTL security, not ebgp-multihop",
+         expect: [{regex: 'neighbor 100\.64\.36\.6 ttl-security hops 1\s*$'}, {not_contains: "ebgp-multihop"}]}
+
+  - id: "1.5"
+    title: Branch sites (shared AS 65100)
+    points: 3
+    checks:
+      - {device: R8, command: show ip route 10.200.9.0, description: "R8 learns site 2", expect: [{contains: 'Known via "bgp 65100"'}]}
+      - {device: R9, command: show ip route 10.200.8.0, description: "R9 learns site 1", expect: [{contains: 'Known via "bgp 65100"'}]}
+      - {device: R8, command: show ip bgp summary, description: "RID = Loopback0", expect: [{contains: "BGP router identifier 10.255.0.8,"}]}
+      - {device: R9, command: show ip bgp summary, description: "RID = Loopback0", expect: [{contains: "BGP router identifier 10.255.0.9,"}]}
+      - {device: R5, command: show ip bgp 10.200.8.0, description: "R8 advertises its LAN", expect: [{contains: "65100"}]}
+      - {device: R8, command: ping 10.200.9.1 source Loopback1 repeat 5, description: "site 1 <-> site 2", expect: *ping_ok}
+
+  - id: "2.1"
+    title: Exit selection (local preference)
+    points: 4
+    checks:
+      - {device: R4, command: show ip route 198.51.100.0, description: "Internet via ISP-A (R2)", expect: [{regex: '\* 10\.255\.0\.2, from'}]}
+      - {device: R4, command: show ip route 10.200.9.0, description: "AS 65100 prefix behind AS 200 still via ISP-A", expect: [{regex: '\* 10\.255\.0\.2, from'}]}
+      - {device: R4, command: show ip route 172.16.200.0, description: "AS 200-originated via ISP-B (R3)", expect: [{regex: '\* 10\.255\.0\.3, from'}]}
+      - {device: R3, command: show ip route 203.0.113.0, description: "R3 itself exits via R2", expect: [{regex: '\* 10\.255\.0\.2, from'}]}
+      - {device: R2, command: show ip route 172.16.200.0, description: "R2 itself uses R3 for AS 200", expect: [{regex: '\* 10\.255\.0\.3, from'}]}
+      - {device: R2, command: 'show running-config | include weight', description: "rule 3: no weight", expect: [{not_contains: "weight"}]}
+      - {device: R3, command: 'show running-config | include weight', description: "rule 3: no weight", expect: [{not_contains: "weight"}]}
+      - {device: R1, command: 'show running-config | include local-preference|weight', description: "policy on R2/R3 only",
+         expect: [{not_contains: "local-preference"}, {not_contains: "weight"}]}
+      - {device: R4, command: 'show running-config | include local-preference|weight', description: "policy on R2/R3 only",
+         expect: [{not_contains: "local-preference"}, {not_contains: "weight"}]}
+
+  - id: "2.2"
+    title: Conditional default route
+    points: 3
+    checks:
+      - {device: R4, command: show ip route 0.0.0.0, description: "default from R2 via the RR",
+         expect: [{contains: 'Known via "bgp 65001"'}, {regex: '\* 10\.255\.0\.2, from'}]}
+      - {device: R3, command: show ip route 0.0.0.0, description: "R3 also learns it", expect: [{contains: 'Known via "bgp 65001"'}]}
+      - {device: R2, command: 'show running-config | section router bgp', description: "conditional default-originate toward R1",
+         expect: [{regex: 'neighbor 10\.255\.0\.1 default-originate route-map \S+'}, {not_regex: 'network 0\.0\.0\.0'}]}
+      - {device: R2, command: 'show running-config | include ^ip route', description: "no static routes", expect: *no_static}
+      - {device: R5, command: show ip bgp neighbors 100.64.25.2 routes, description: "default not sent to ISP-A", expect: [{not_contains: "0.0.0.0"}]}
+
+  - id: "3.1"
+    title: Aggregation
+    points: 3
+    checks:
+      - {device: R5, command: show ip bgp neighbors 100.64.25.2 routes, description: "ISP-A gets the /22, not .0-.2 /24s",
+         expect: [{contains: "10.100.0.0/22"}, {not_regex: '10\.100\.[012]\.0/24'}]}
+      - {device: R6, command: show ip bgp neighbors 100.64.36.3 routes, description: "ISP-B gets the /22 only",
+         expect: [{contains: "10.100.0.0/22"}, {not_regex: '10\.100\.[0-3]\.0/24'}]}
+      - {device: R1, command: show ip route 10.100.1.0, description: "AS 65001 keeps the /24s", expect: [{contains: 'Known via "bgp 65001"'}]}
+      - {device: R3, command: show ip route 10.100.2.0, description: "AS 65001 keeps the /24s", expect: [{contains: 'Known via "bgp 65001"'}]}
+      - {device: R2, command: 'show running-config | section router bgp', description: "dynamic aggregate (withdrawn with components)",
+         expect: [{regex: 'aggregate-address 10\.100\.0\.0 255\.255\.252\.0'}]}
+      - {device: R3, command: 'show running-config | section router bgp', description: "dynamic aggregate (withdrawn with components)",
+         expect: [{regex: 'aggregate-address 10\.100\.0\.0 255\.255\.252\.0'}]}
+      - {device: R2, command: 'show running-config | include ^ip route', description: "no Null0 statics", expect: *no_static}
+      - {device: R3, command: 'show running-config | include ^ip route', description: "no Null0 statics", expect: *no_static}
+
+  - id: "3.2"
+    title: Traffic-engineering /24 to ISP-A
+    points: 2
+    checks:
+      - {device: R5, command: show ip bgp neighbors 100.64.25.2 routes, description: "ISP-A gets /22 + 10.100.3.0/24 only",
+         expect: [{contains: "10.100.0.0/22"}, {contains: "10.100.3.0/24"}, {not_regex: '10\.100\.[012]\.0/24'}]}
+      - {device: R6, command: show ip bgp neighbors 100.64.36.3 routes, description: "R3 does not send 10.100.3.0/24",
+         expect: [{not_contains: "10.100.3.0/24"}]}
+
+  - id: "3.3"
+    title: No transit
+    points: 3
+    checks:
+      - {device: R5, command: show ip bgp neighbors 100.64.25.2 routes, description: "ISP-A gets only AS 65001 prefixes", expect: *no_transit}
+      - {device: R6, command: show ip bgp neighbors 100.64.36.3 routes, description: "ISP-B gets only AS 65001 prefixes", expect: *no_transit}
+
+  - id: "3.4"
+    title: Inbound preference via community
+    points: 3
+    checks:
+      - {device: R6, command: show ip bgp 10.100.0.0/22, description: "path from R3 carries 200:80 and has local-pref 80",
+         expect: [{contains: "200:80"}, {contains: "localpref 80"}]}
+      - {device: R6, command: show ip route 10.100.0.0 255.255.252.0, description: "ISP-B reaches the /22 via AS 300",
+         expect: [{regex: '\* 100\.64\.67\.7'}]}
+      - {device: R3, command: 'show running-config | include prepend', description: "AS path not modified", expect: [{not_contains: "prepend"}]}
+
+  - id: "3.5"
+    title: Management prefix (no-export)
+    points: 3
+    checks:
+      - {device: R1, command: show ip bgp 10.100.99.0, description: "R1 has it with no-export", expect: [{contains: "no-export"}]}
+      - {device: R2, command: show ip bgp 10.100.99.0, description: "R2 has it with no-export", expect: [{contains: "no-export"}]}
+      - {device: R3, command: show ip bgp 10.100.99.0, description: "R3 has it with no-export", expect: [{contains: "no-export"}]}
+      - {device: R5, command: show ip bgp neighbors 100.64.25.2 routes, description: "not sent to ISP-A", expect: [{not_contains: "10.100.99.0"}]}
+      - {device: R6, command: show ip bgp neighbors 100.64.36.3 routes, description: "not sent to ISP-B", expect: [{not_contains: "10.100.99.0"}]}
+      - {device: R2, command: 'show running-config | include 10.100.99', description: "implemented on R4, not filtered at the edge",
+         expect: [{not_contains: "10.100.99"}]}
+      - {device: R3, command: 'show running-config | include 10.100.99', description: "implemented on R4, not filtered at the edge",
+         expect: [{not_contains: "10.100.99"}]}
+
+  - id: "4.1"
+    title: Prefix limit
+    points: 2
+    checks:
+      - {device: R2, command: 'show ip bgp neighbors 100.64.25.5 | include [Mm]aximum|[Tt]hreshold|[Rr]estart interval',
+         description: "max 20, warn 80%, restart 5 min",
+         expect: [{regex: 'Maximum prefixes allowed 20'}, {regex: 'Threshold for warning message 80%'}, {regex: 'restart interval 5 min'}]}
+
+  - id: "4.2"
+    title: End-to-end verification
+    points: 1
+    checks:
+      - {device: R4, command: ping 198.51.100.1 source Loopback1 repeat 5, description: "R4 -> AS 300", expect: *ping_ok}
+      - {device: R4, command: ping 172.16.200.1 source Loopback1 repeat 5, description: "R4 -> AS 200", expect: *ping_ok}
+      - {device: R8, command: ping 10.200.9.1 source Loopback1 repeat 5, description: "site 1 -> site 2", expect: *ping_ok}
+      - {device: R7, command: ping 10.100.99.1 source Loopback1 repeat 5, description: "management prefix unreachable from outside", expect: *ping_fail}

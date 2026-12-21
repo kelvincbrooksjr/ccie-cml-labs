@@ -1,0 +1,4 @@
+# Catalog metadata (README table is generated from this + lab.yaml + grading.yaml: run `cmlab catalog`)
+level: CCIE EI
+time: 3h
+topics: [DR control, HMAC-SHA auth, totally NSSA, totally stubby, virtual links, summarization, E1 redistribution, type-3 filtering]

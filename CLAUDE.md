@@ -16,4 +16,5 @@ CCNP/CCIE practice labs for Cisco Modeling Labs, with an automated grader. See R
   - For new or changed checks, verify the answer key: the solution lab must score 100% and the blank lab should score about 0% (see README, "Writing a lab").
   - Scan the diff for server IPs, hostnames, usernames and home paths.
 - `lab.yaml` must stay importable with plain CML **Import Lab**: no extra top-level keys. Use `cmlab save` to export, because it strips volatile config.
-- Node budget: a CML Personal license runs at most 20 nodes, and CML silently leaves extra nodes stopped. `load` and `grade` warn when that happens.
+- New labs need `meta.yaml`. Then run `cmlab catalog` so the README table (licensed nodes, minimum CML edition, RAM) stays current; CI enforces it.
+- Node budget: a CML Personal license runs at most 20 nodes, and CML silently leaves extra nodes stopped. `load --start` checks capacity first. `cmlab status` shows usage; `cmlab stop --all` saves to `saves/` (gitignored) and stops.
