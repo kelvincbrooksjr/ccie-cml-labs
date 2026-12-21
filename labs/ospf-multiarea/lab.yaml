@@ -25,7 +25,7 @@ lab:
 
     **Task 1.3: LAN authentication (2 pts).** Authenticate all OSPF packets on 10.0.123.0/24 with **HMAC-SHA-256**, using a key chain named `OSPF-KC`, key `1`, key-string `CCIE-LAN`. MD5 is not acceptable.
 
-    **Task 1.4: R2–R3 link (3 pts).** No DR/BDR election may occur on 10.0.23.0/24. R2 must reach R3's Loopback0 **only** over 10.0.23.0/24 while that link is up, with the LAN as backup. Meet the path requirement with changes on R2 only.
+    **Task 1.4: R2–R3 direct link, 10.0.23.0/24 (3 pts).** No DR/BDR election may occur on 10.0.23.0/24. R2 must reach R3's Loopback0 **only** over 10.0.23.0/24 while that link is up, with 10.0.123.0/24 as backup. Meet the path requirement with changes on R2 only.
 
     ## Section 2: Non-backbone areas
 

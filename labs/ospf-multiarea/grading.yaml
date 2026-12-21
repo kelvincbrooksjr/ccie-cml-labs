@@ -77,7 +77,7 @@ tasks:
          expect: [{count: {regex: 'FULL/.*Ethernet0/0', equals: 2}}]}
 
   - id: "1.4"
-    title: R2-R3 link
+    title: R2-R3 direct link (10.0.23.0/24)
     points: 3
     checks:
       - {device: R2, command: show ip ospf interface Ethernet0/1, description: "point-to-point network type",
