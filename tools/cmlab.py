@@ -409,10 +409,18 @@ def merge_solution(initial: str, solution: str) -> str:
 
 # --------------------------------------------------------------------------- grading
 
+def flat_expects(expects: list) -> list[dict]:
+    """YAML anchors can't be spliced into a list, so `[{...}, *anchor]` nests a list: flatten it."""
+    out = []
+    for e in expects or []:
+        out.extend(flat_expects(e) if isinstance(e, list) else [e])
+    return out
+
+
 def evaluate(output: str, expects: list) -> list[str]:
     """Return a list of failure messages (empty == pass)."""
     fails = []
-    for e in expects:
+    for e in flat_expects(expects):
         (op, arg), = e.items()
         if op == "contains":
             if arg not in output:
@@ -480,6 +488,29 @@ def grade(lab_dir: Path, lab_ref: str, out_root: Path | None, tasks_filter: set[
                 res[(dev, cmd)] = f"<<ERROR running command: {e}>>"
         return res
 
+    # Optional `traffic:` list: commands run one at a time, in order, before any check is collected
+    # (e.g. pings with a DSCP value, so QoS class counters have something to show).
+    traffic_log = []
+    pre = g.get("traffic", [])
+    if pre:
+        print(f"  generating test traffic ({len(pre)} commands) ", end="", flush=True)
+        try:
+            tclient = Mcp(s)
+        except CmlError as e:
+            tclient = None
+            traffic_log.append({"device": "-", "command": "-", "output": f"<<ERROR connecting: {e}>>"})
+        for t in pre:
+            if tclient is None or t["device"] in down:
+                o = f"<<ERROR node {t['device']} is not running>>" if tclient else "<<ERROR no MCP connection>>"
+            else:
+                try:
+                    o = tclient.cli(lab_id, t["device"], t["command"])
+                except CmlError as e:
+                    o = f"<<ERROR running command: {e}>>"
+            traffic_log.append({"device": t["device"], "command": t["command"], "output": o})
+            print(".", end="", flush=True)
+        print()
+
     print(f"  running {sum(map(len, per_dev.values()))} commands on {len(per_dev)} devices ", end="", flush=True)
     cache: dict[tuple[str, str], str] = {}
     with ThreadPoolExecutor(max_workers=min(8, len(per_dev) or 1)) as pool:
@@ -515,7 +546,7 @@ def grade(lab_dir: Path, lab_ref: str, out_root: Path | None, tasks_filter: set[
 
     summary = {"lab": g.get("title", lab_dir.name), "lab_dir": str(lab_dir), "cml_lab_id": lab_id,
                "cml_lab_title": lab.get("lab_title"), "graded_at": stamp, "score": earned, "max_score": total,
-               "pass_mark": g.get("pass_mark"), "tasks": results}
+               "pass_mark": g.get("pass_mark"), "tasks": results, "traffic": traffic_log}
     (out / "results.json").write_text(json.dumps(summary, indent=2))
     (out / "report.md").write_text(render_report(summary))
     return out
@@ -790,11 +821,16 @@ def cmd_check(a):
             for dev in g.get("devices", []):
                 if dev not in labels:
                     problems.append(f"grading devices: {dev} not in topology")
+            if not (d / "guide.md").exists():
+                problems.append("missing guide.md (command selection guide for the lab)")
+            for t in g.get("traffic", []):
+                if t.get("device") not in labels or not t.get("command"):
+                    problems.append(f"traffic: {t} needs a topology device and a command")
             for t in g.get("tasks", []):
                 for c in t.get("checks", []):
                     if c["device"] not in labels:
                         problems.append(f"task {t['id']}: device {c['device']} not in topology")
-                    for e in c.get("expect", []):
+                    for e in flat_expects(c.get("expect", [])):
                         (op, arg), = e.items()
                         if op in ("regex", "not_regex"):
                             try:

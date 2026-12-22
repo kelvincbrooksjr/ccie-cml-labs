@@ -1,0 +1,1238 @@
+lab:
+  title: Campus Fabric, MPLS WAN and QoS (CCIE Enterprise)
+  version: 0.1.0
+  description: 'CCIE EI hybrid lab: LISP campus fabric with two virtual networks, fusion router with shared services, MPLS L3VPN to a branch, and end-to-end QoS.'
+  notes: |
+    # Campus Fabric, MPLS WAN and QoS: CCIE EI Practice Lab
+
+    **Time:** 5 hours · **Points:** 42 · **Pass:** 70% · **Devices:** 9 IOL-XE routers + 5 Linux hosts · **CML:** 14 licensed nodes (Personal edition or higher)
+
+    ## Scenario
+
+    The company runs three domains, and traffic has to cross all of them:
+
+    - **Campus fabric.** An SD-Access-style LISP fabric, built by hand: CP is the control-plane node, EN1 and EN2 are fabric edges, and BN is the border. It carries two virtual networks (VNs): **CORP** and **GUEST**.
+    - **Fusion and shared services.** FN is the fusion router between the fabric and everything else. SRV (VRF SHARED) is the shared-services server.
+    - **MPLS WAN.** An SP (AS 100: PE1, P, PE2) provides an L3VPN between the fusion router and the branch router BR.
+
+    End-to-end QoS has to survive all three domains.
+
+    ## General rules
+
+    These apply to every task. Breaking one fails the task where it happens.
+
+    1. All IP addressing, VRF names and interface VRF membership are already configured. Don't change them.
+    2. **P is a provider router.** It's pre-configured (OSPF, LDP and a monitoring policy). Don't configure it. You may run show commands on it.
+    3. Don't configure static routes anywhere.
+    4. The fabric underlay (CP, BN, EN1, EN2) runs IS-IS only.
+    5. Don't configure the hosts. Log in as cisco/cisco to test.
+    6. Tasks are graded all-or-nothing. Some tasks depend on others, so read the whole lab before you start.
+
+    ## Addressing
+
+    | Device | Interface | Address | Notes |
+    |---|---|---|---|
+    | CP / BN / EN1 / EN2 | Loopback0 | 10.0.0.1 / .2 / .11 / .12 /32 | Fabric RLOCs |
+    | Underlay | /31 links | CP–BN 10.1.0.0, BN–EN1 10.1.0.2, BN–EN2 10.1.0.4, EN1–EN2 10.1.0.6 | Lower address on the first-named router |
+    | EN1 | Et0/1 (VRF CORP) / Et0/2 (VRF GUEST) | 10.10.10.1/24 / 10.20.10.1/24 | H-CORP1 .101 / H-GUEST .101 |
+    | EN2 | Et0/1 (VRF CORP) | 10.10.20.1/24 | H-CORP2 .101 |
+    | BN–FN | dot1q 100 (CORP) / dot1q 200 (GUEST) | 172.16.1.0/30 / 172.16.2.0/30 | BN .1, FN .2 |
+    | FN | Et0/1 (VRF SHARED) | 10.99.99.1/24 | SRV .10 |
+    | FN–PE1 | VRF CORP on both | 100.64.1.0/30 | FN .1, PE1 .2 |
+    | PE1 / P / PE2 | Loopback0 | 10.100.0.1 / .3 / .2 | SP core OSPF and LDP are already running |
+    | PE2–BR | VRF CORP on PE2 | 100.64.2.0/30 | PE2 .1, BR .2 |
+    | BR | Et0/1 | 10.30.30.1/24 | H-BR .101 |
+
+    | Item | Value |
+    |---|---|
+    | CORP VN | VRF CORP, LISP instance ID **4097**, EID space 10.10.0.0/16 |
+    | GUEST VN | VRF GUEST, LISP instance ID **4099**, EID space 10.20.0.0/16 |
+    | AS numbers | Fabric border 65001, fusion 65002, SP 100, branch 65003 |
+
+    ## Section 1: Fabric underlay
+
+    **Task 1.1: IS-IS underlay (4 pts).** Configure IS-IS on CP, BN, EN1 and EN2.
+    - Process tag `UNDERLAY`, area 49.0001. The system ID is the router's Loopback0 address, zero-padded to 12 digits (for example, 10.0.0.11 becomes 0100.0000.0011).
+    - Level 2 only, wide metrics.
+    - Every underlay link is point-to-point.
+    - Advertise Loopback0, but don't send IS-IS hellos on it.
+    - Authenticate every adjacency with HMAC-MD5, using key chain `ISIS-KC`, key 1, key string `FABRIC-UL`.
+
+    ## Section 2: LISP fabric
+
+    **Task 2.1: Control-plane node (3 pts).**
+    - CP is the fabric's only map-server and map-resolver.
+    - Create one site, `FABRIC`, with the authentication key `LISP-FABRIC`.
+    - The site must accept registrations for any subnet inside each VN's EID space, in that VN's instance ID, and nothing else.
+
+    **Task 2.2: Fabric edges (4 pts).**
+    - EN1 and EN2 are LISP xTRs for every VN they have a host subnet in. Each registers its host subnets with CP.
+    - The RLOC is Loopback0.
+    - Traffic to destinations outside the fabric must be sent to the border.
+
+    **Task 2.3: Border (3 pts).**
+    - BN is the border for both VNs. It decapsulates fabric traffic that leaves the fabric, and encapsulates traffic that enters it, using Loopback0 as its RLOC.
+    - BN must not register any EIDs.
+
+    **Task 2.4: Fabric connectivity (2 pts).**
+    - H-CORP1 and H-CORP2 must reach each other across the fabric.
+    - GUEST must not reach CORP inside the fabric.
+
+    ## Section 3: Handoff and shared services
+
+    **Task 3.1: Border handoff (4 pts).**
+    - Peer BN with FN using eBGP, one session per VN, over the existing dot1q subinterfaces.
+    - BN must advertise each VN's EID space to FN as exactly one prefix: 10.10.0.0/16 for CORP and 10.20.0.0/16 for GUEST. Don't advertise individual host subnets.
+    - The prefixes must come from LISP itself. Remember rule 3.
+
+    **Task 3.2: Shared services (4 pts).**
+    - SRV must be reachable from both VNs and from the branch.
+    - CORP and GUEST must stay isolated: neither VN's routing table on FN may contain the other's prefixes. GUEST must also learn nothing from the WAN.
+    - Use only BGP route-target import/export on FN. Don't use route-maps or redistribution between VRFs.
+
+    ## Section 4: MPLS WAN
+
+    **Task 4.1: L3VPN (3 pts).**
+    - PE1 and PE2 exchange VPNv4 routes over iBGP between their Loopback0s.
+    - VRF CORP on both PEs uses RD 100:1 and route target 100:1.
+    - The PEs must not exchange IPv4 unicast routes with each other.
+
+    **Task 4.2: PE–CE routing (3 pts).**
+    - Run eBGP between FN and PE1, and between BR and PE2.
+    - BR advertises 10.30.30.0/24.
+    - The branch must learn the CORP EID space and SRV's subnet, and nothing from GUEST.
+
+    **Task 4.3: End-to-end (2 pts).** These must work:
+    - H-BR to H-CORP1, H-BR to H-CORP2, and H-BR to SRV.
+    - H-BR to H-GUEST must **fail**.
+
+    ## Section 5: QoS
+
+    **Task 5.1: Guest marking (2 pts).** EN1 must re-mark everything the guest host sends to DSCP CS1, at the first point it enters the network.
+
+    **Task 5.2: WAN hierarchical QoS (5 pts).** On FN, toward PE1:
+    - Shape all traffic to 20 Mbps.
+    - Inside the shaper:
+      - EF gets strict priority, limited to 4 Mbps.
+      - AF41 gets 40% of the **remaining** bandwidth.
+      - CS1 gets 5% of the remaining bandwidth.
+      - Everything else uses flow-based fair queuing.
+
+    **Task 5.3: MPLS EXP (3 pts).** On PE1 only, set the MPLS EXP that customer traffic gets as it enters the VPN:
+    - EF: EXP 5.
+    - AF41: EXP 4.
+    - Everything else: EXP 0, whatever its DSCP.
+
+    The provider checks this on P with the pre-configured `EXP-MONITOR` policy: `show policy-map interface Ethernet0/0 input`.
+
+    ## Platform notes (CML IOL-XE)
+
+    - After a router reloads, a LISP-sourced route in the first VRF it brings up can be missing from that VRF's routing table even though the configuration is correct. `clear ip route vrf <name> *` brings it back. This doesn't happen when you configure the router live.
+    - LISP needs a few packets to resolve a new destination, so the first pings to a host can fail.
+nodes:
+- id: n0
+  label: CP
+  node_definition: iol-xe
+  x: -560
+  y: -220
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname CP
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       description RLOC
+       ip address 10.0.0.1 255.255.255.255
+      !
+      interface Ethernet0/0
+       description TO-BN
+       ip address 10.1.0.0 255.255.255.254
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n1
+  label: BN
+  node_definition: iol-xe
+  x: -320
+  y: -220
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname BN
+      !
+      no ip domain lookup
+      !
+      vrf definition CORP
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition GUEST
+       address-family ipv4
+       exit-address-family
+      !
+      interface Loopback0
+       description RLOC
+       ip address 10.0.0.2 255.255.255.255
+      !
+      interface Ethernet0/0
+       description TO-CP
+       ip address 10.1.0.1 255.255.255.254
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-EN1
+       ip address 10.1.0.2 255.255.255.254
+       no shutdown
+      !
+      interface Ethernet0/2
+       description TO-EN2
+       ip address 10.1.0.4 255.255.255.254
+       no shutdown
+      !
+      interface Ethernet0/3
+       description TO-FN-TRUNK
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/3.100
+       description HANDOFF-CORP
+       encapsulation dot1Q 100
+       vrf forwarding CORP
+       ip address 172.16.1.1 255.255.255.252
+       no shutdown
+      !
+      interface Ethernet0/3.200
+       description HANDOFF-GUEST
+       encapsulation dot1Q 200
+       vrf forwarding GUEST
+       ip address 172.16.2.1 255.255.255.252
+       no shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n2
+  label: EN1
+  node_definition: iol-xe
+  x: -480
+  y: 40
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname EN1
+      !
+      no ip domain lookup
+      !
+      vrf definition CORP
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition GUEST
+       address-family ipv4
+       exit-address-family
+      !
+      interface Loopback0
+       description RLOC
+       ip address 10.0.0.11 255.255.255.255
+      !
+      interface Ethernet0/0
+       description TO-BN
+       ip address 10.1.0.3 255.255.255.254
+       no shutdown
+      !
+      interface Ethernet0/1
+       description ACCESS-CORP
+       vrf forwarding CORP
+       ip address 10.10.10.1 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/2
+       description ACCESS-GUEST
+       vrf forwarding GUEST
+       ip address 10.20.10.1 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/3
+       description TO-EN2
+       ip address 10.1.0.6 255.255.255.254
+       no shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n3
+  label: EN2
+  node_definition: iol-xe
+  x: -160
+  y: 40
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname EN2
+      !
+      no ip domain lookup
+      !
+      vrf definition CORP
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition GUEST
+       address-family ipv4
+       exit-address-family
+      !
+      interface Loopback0
+       description RLOC
+       ip address 10.0.0.12 255.255.255.255
+      !
+      interface Ethernet0/0
+       description TO-BN
+       ip address 10.1.0.5 255.255.255.254
+       no shutdown
+      !
+      interface Ethernet0/1
+       description ACCESS-CORP
+       vrf forwarding CORP
+       ip address 10.10.20.1 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       description TO-EN1
+       ip address 10.1.0.7 255.255.255.254
+       no shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n4
+  label: FN
+  node_definition: iol-xe
+  x: 0
+  y: -220
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname FN
+      !
+      no ip domain lookup
+      !
+      vrf definition CORP
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition GUEST
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition SHARED
+       address-family ipv4
+       exit-address-family
+      !
+      interface Ethernet0/0
+       description TO-BN-TRUNK
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/1
+       description SHARED-SERVICES
+       vrf forwarding SHARED
+       ip address 10.99.99.1 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/2
+       description WAN-TO-PE1
+       vrf forwarding CORP
+       ip address 100.64.1.1 255.255.255.252
+       no shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/0.100
+       description HANDOFF-CORP
+       encapsulation dot1Q 100
+       vrf forwarding CORP
+       ip address 172.16.1.2 255.255.255.252
+       no shutdown
+      !
+      interface Ethernet0/0.200
+       description HANDOFF-GUEST
+       encapsulation dot1Q 200
+       vrf forwarding GUEST
+       ip address 172.16.2.2 255.255.255.252
+       no shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n5
+  label: PE1
+  node_definition: iol-xe
+  x: 240
+  y: -220
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname PE1
+      !
+      no ip domain lookup
+      !
+      vrf definition CORP
+       address-family ipv4
+       exit-address-family
+      !
+      interface Loopback0
+       ip address 10.100.0.1 255.255.255.255
+       ip ospf 100 area 0
+      !
+      interface Ethernet0/0
+       description TO-FN
+       vrf forwarding CORP
+       ip address 100.64.1.2 255.255.255.252
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-P
+       ip address 10.100.13.1 255.255.255.0
+       no shutdown
+       ip ospf 100 area 0
+       mpls ip
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 100
+       router-id 10.100.0.1
+       passive-interface Loopback0
+      mpls ldp router-id Loopback0 force
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n6
+  label: P
+  node_definition: iol-xe
+  x: 440
+  y: -220
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname P
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.100.0.3 255.255.255.255
+       ip ospf 100 area 0
+      !
+      interface Ethernet0/0
+       description TO-PE1
+       ip address 10.100.13.3 255.255.255.0
+       no shutdown
+       ip ospf 100 area 0
+       mpls ip
+      !
+      interface Ethernet0/1
+       description TO-PE2
+       ip address 10.100.23.3 255.255.255.0
+       no shutdown
+       ip ospf 100 area 0
+       mpls ip
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 100
+       router-id 10.100.0.3
+       passive-interface Loopback0
+      mpls ldp router-id Loopback0 force
+      !
+      ! Provider monitoring (pre-configured, do not change): counts EXP-marked packets arriving from PE1
+      class-map match-any EXP5
+       match mpls experimental topmost 5
+      class-map match-any EXP4
+       match mpls experimental topmost 4
+      class-map match-any EXP7
+       match mpls experimental topmost 7
+      policy-map EXP-MONITOR
+       class EXP5
+       class EXP4
+       class EXP7
+      interface Ethernet0/0
+       service-policy input EXP-MONITOR
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n7
+  label: PE2
+  node_definition: iol-xe
+  x: 640
+  y: -220
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname PE2
+      !
+      no ip domain lookup
+      !
+      vrf definition CORP
+       address-family ipv4
+       exit-address-family
+      !
+      interface Loopback0
+       ip address 10.100.0.2 255.255.255.255
+       ip ospf 100 area 0
+      !
+      interface Ethernet0/0
+       description TO-BR
+       vrf forwarding CORP
+       ip address 100.64.2.1 255.255.255.252
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-P
+       ip address 10.100.23.2 255.255.255.0
+       no shutdown
+       ip ospf 100 area 0
+       mpls ip
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 100
+       router-id 10.100.0.2
+       passive-interface Loopback0
+      mpls ldp router-id Loopback0 force
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n8
+  label: BR
+  node_definition: iol-xe
+  x: 640
+  y: 40
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname BR
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.30.255.1 255.255.255.255
+      !
+      interface Ethernet0/0
+       description WAN-TO-PE2
+       ip address 100.64.2.2 255.255.255.252
+       no shutdown
+      !
+      interface Ethernet0/1
+       description BRANCH-LAN
+       ip address 10.30.30.1 255.255.255.0
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Loopback0
+    type: loopback
+  - id: i1
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i2
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i3
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i4
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n9
+  label: H-CORP1
+  node_definition: server
+  x: -600
+  y: 260
+  tags: []
+  configuration:
+  - name: iosxe_config.txt
+    content: |
+      # this is a shell script which will be sourced at boot
+      hostname H-CORP1
+      # configurable user account
+      USERNAME=cisco
+      PASSWORD=cisco
+      TC_PASSWORD=
+
+      #!/bin/sh
+      ifconfig eth0 10.10.10.101 netmask 255.255.255.0 up
+      route add default gw 10.10.10.1
+  interfaces:
+  - id: i0
+    label: eth0
+    type: physical
+    slot: 0
+- id: n10
+  label: H-GUEST
+  node_definition: server
+  x: -400
+  y: 260
+  tags: []
+  configuration:
+  - name: iosxe_config.txt
+    content: |
+      # this is a shell script which will be sourced at boot
+      hostname H-GUEST
+      # configurable user account
+      USERNAME=cisco
+      PASSWORD=cisco
+      TC_PASSWORD=
+
+      #!/bin/sh
+      ifconfig eth0 10.20.10.101 netmask 255.255.255.0 up
+      route add default gw 10.20.10.1
+  interfaces:
+  - id: i0
+    label: eth0
+    type: physical
+    slot: 0
+- id: n11
+  label: H-CORP2
+  node_definition: server
+  x: -160
+  y: 260
+  tags: []
+  configuration:
+  - name: iosxe_config.txt
+    content: |
+      # this is a shell script which will be sourced at boot
+      hostname H-CORP2
+      # configurable user account
+      USERNAME=cisco
+      PASSWORD=cisco
+      TC_PASSWORD=
+
+      #!/bin/sh
+      ifconfig eth0 10.10.20.101 netmask 255.255.255.0 up
+      route add default gw 10.10.20.1
+  interfaces:
+  - id: i0
+    label: eth0
+    type: physical
+    slot: 0
+- id: n12
+  label: SRV
+  node_definition: server
+  x: 0
+  y: 0
+  tags: []
+  configuration:
+  - name: iosxe_config.txt
+    content: |
+      # this is a shell script which will be sourced at boot
+      hostname SRV
+      # configurable user account
+      USERNAME=cisco
+      PASSWORD=cisco
+      TC_PASSWORD=
+
+      #!/bin/sh
+      ifconfig eth0 10.99.99.10 netmask 255.255.255.0 up
+      route add default gw 10.99.99.1
+  interfaces:
+  - id: i0
+    label: eth0
+    type: physical
+    slot: 0
+- id: n13
+  label: H-BR
+  node_definition: server
+  x: 640
+  y: 260
+  tags: []
+  configuration:
+  - name: iosxe_config.txt
+    content: |
+      # this is a shell script which will be sourced at boot
+      hostname H-BR
+      # configurable user account
+      USERNAME=cisco
+      PASSWORD=cisco
+      TC_PASSWORD=
+
+      #!/bin/sh
+      ifconfig eth0 10.30.30.101 netmask 255.255.255.0 up
+      route add default gw 10.30.30.1
+  interfaces:
+  - id: i0
+    label: eth0
+    type: physical
+    slot: 0
+links:
+- id: l0
+  n1: n0
+  i1: i1
+  n2: n1
+  i2: i1
+  label: CP-Ethernet0/0<->BN-Ethernet0/0
+  conditioning: {}
+- id: l1
+  n1: n1
+  i1: i2
+  n2: n2
+  i2: i1
+  label: BN-Ethernet0/1<->EN1-Ethernet0/0
+  conditioning: {}
+- id: l2
+  n1: n1
+  i1: i3
+  n2: n3
+  i2: i1
+  label: BN-Ethernet0/2<->EN2-Ethernet0/0
+  conditioning: {}
+- id: l3
+  n1: n2
+  i1: i4
+  n2: n3
+  i2: i4
+  label: EN1-Ethernet0/3<->EN2-Ethernet0/3
+  conditioning: {}
+- id: l4
+  n1: n1
+  i1: i4
+  n2: n4
+  i2: i1
+  label: BN-Ethernet0/3<->FN-Ethernet0/0
+  conditioning: {}
+- id: l5
+  n1: n4
+  i1: i3
+  n2: n5
+  i2: i1
+  label: FN-Ethernet0/2<->PE1-Ethernet0/0
+  conditioning: {}
+- id: l6
+  n1: n5
+  i1: i2
+  n2: n6
+  i2: i1
+  label: PE1-Ethernet0/1<->P-Ethernet0/0
+  conditioning: {}
+- id: l7
+  n1: n6
+  i1: i2
+  n2: n7
+  i2: i2
+  label: P-Ethernet0/1<->PE2-Ethernet0/1
+  conditioning: {}
+- id: l8
+  n1: n7
+  i1: i1
+  n2: n8
+  i2: i1
+  label: PE2-Ethernet0/0<->BR-Ethernet0/0
+  conditioning: {}
+- id: l9
+  n1: n2
+  i1: i2
+  n2: n9
+  i2: i0
+  label: EN1-Ethernet0/1<->H-CORP1-eth0
+  conditioning: {}
+- id: l10
+  n1: n2
+  i1: i3
+  n2: n10
+  i2: i0
+  label: EN1-Ethernet0/2<->H-GUEST-eth0
+  conditioning: {}
+- id: l11
+  n1: n3
+  i1: i2
+  n2: n11
+  i2: i0
+  label: EN2-Ethernet0/1<->H-CORP2-eth0
+  conditioning: {}
+- id: l12
+  n1: n4
+  i1: i2
+  n2: n12
+  i2: i0
+  label: FN-Ethernet0/1<->SRV-eth0
+  conditioning: {}
+- id: l13
+  n1: n8
+  i1: i2
+  n2: n13
+  i2: i0
+  label: BR-Ethernet0/1<->H-BR-eth0
+  conditioning: {}
+annotations:
+- type: rectangle
+  x1: -680
+  y1: -300
+  x2: 520
+  y2: 640
+  rotation: 0
+  border_radius: 12
+  border_color: '#1F77B4FF'
+  border_style: ''
+  color: '#1F77B414'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: -670
+  y1: -295
+  text_content: CAMPUS FABRIC (LISP)  underlay IS-IS, RLOCs 10.0.0.x/32
+  text_font: monospace
+  text_size: 11
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -670
+  y1: -275
+  text_content: CP 10.0.0.1  BN 10.0.0.2  EN1 10.0.0.11  EN2 10.0.0.12
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -670
+  y1: -258
+  text_content: 'Underlay /31s: CP-BN 10.1.0.0  BN-EN1 .2  BN-EN2 .4  EN1-EN2 .6'
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -670
+  y1: 330
+  text_content: 'CORP  VN: VRF CORP,  10.10.10.0/24 (EN1)  10.10.20.0/24 (EN2)'
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#2CA02CFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -670
+  y1: 312
+  text_content: 'GUEST VN: VRF GUEST, 10.20.10.0/24 (EN1)'
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#FF7F0EFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: rectangle
+  x1: -80
+  y1: -300
+  x2: 200
+  y2: 380
+  rotation: 0
+  border_radius: 12
+  border_color: '#9467BDFF'
+  border_style: ''
+  color: '#9467BD14'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: -70
+  y1: -295
+  text_content: FUSION + SHARED SERVICES
+  text_font: monospace
+  text_size: 11
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#9467BDFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -70
+  y1: -275
+  text_content: |-
+    BN-FN dot1q: .100 CORP 172.16.1.0/30
+                .200 GUEST 172.16.2.0/30
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -70
+  y1: 60
+  text_content: SRV 10.99.99.10 (VRF SHARED)
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: rectangle
+  x1: 170
+  y1: -300
+  x2: 560
+  y2: 160
+  rotation: 0
+  border_radius: 12
+  border_color: '#7F7F7FFF'
+  border_style: 4,2
+  color: '#7F7F7F14'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: 180
+  y1: -295
+  text_content: 'SP AS 100: MPLS core (P is pre-configured: do not change)'
+  text_font: monospace
+  text_size: 11
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#7F7F7FFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 180
+  y1: -175
+  text_content: FN-PE1 100.64.1.0/30   PE2-BR 100.64.2.0/30   core 10.100.x.0/24
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: rectangle
+  x1: 540
+  y1: -20
+  x2: 200
+  y2: 360
+  rotation: 0
+  border_radius: 12
+  border_color: '#2CA02CFF'
+  border_style: ''
+  color: '#2CA02C14'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: 550
+  y1: -15
+  text_content: BRANCH  10.30.30.0/24
+  text_font: monospace
+  text_size: 11
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#2CA02CFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -670
+  y1: 360
+  text_content: 'Tasks, rules and scoring: open the Lab Notes tab.  Hosts: Tiny Core Linux, cisco/cisco'
+  text_font: monospace
+  text_size: 10
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5

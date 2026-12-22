@@ -11,6 +11,7 @@ CCNP/CCIE-style practice labs for [Cisco Modeling Labs](https://www.cisco.com/go
 | [ccnp-enterprise-dmvpn-eigrp](labs/ccnp-enterprise-dmvpn-eigrp) | CCNP | Enterprise | DMVPN, NHRP, IPsec transport, EIGRP over DMVPN, EIGRP stub, hub summary, Phase 3 | 2h | 21 | 5 | 3 | Free (2.11+) | 5.4 GB |
 | [ccnp-enterprise-gre-ipsec](labs/ccnp-enterprise-gre-ipsec) | CCNP | Enterprise | IKEv2, GRE over IPsec, IPsec profile, OSPF over GRE, MTU/MSS | 90m | 20 | 4 | 2 | Free (2.11+) | 4.2 GB |
 | [ccie-enterprise-bgp-policy](labs/ccie-enterprise-bgp-policy) | CCIE | Enterprise Infrastructure | RR + dynamic neighbors, next-hop-self, MD5, GTSM, allowas-in, local-pref, conditional default, aggregate + unsuppress-map, no-transit, provider communities, no-export, maximum-prefix | 3h | 36 | 9 | 0 | Personal | 9.0 GB |
+| [ccie-enterprise-fabric-qos](labs/ccie-enterprise-fabric-qos) | CCIE | Enterprise | LISP fabric (SD-Access style), IS-IS underlay, VRF-lite handoff, fusion route leaking, MPLS L3VPN, hierarchical QoS, DSCP to EXP | 5h | 42 | 9 | 5 | Personal | 9.6 GB |
 | [ccie-enterprise-ospf-multiarea](labs/ccie-enterprise-ospf-multiarea) | CCIE | Enterprise Infrastructure | DR control, HMAC-SHA auth, totally NSSA, totally stubby, virtual links, summarization, E1 redistribution, type-3 filtering | 3h | 30 | 8 | 0 | Personal | 8.0 GB |
 <!-- catalog:end -->
 
@@ -48,11 +49,12 @@ labs/<name>/
   meta.yaml       # catalog info: level (CCNA/CCNP/CCIE), track, time, topics
   grading.yaml    # answer key: checks per task (show commands and expected output)
   solution/*.cfg  # reference configs per router, merged on top of the initial configs
+  guide.md        # command selection guide: which command, in which mode, for each requirement
 ```
 
 `lab.yaml` is a standard CML topology file. You can import it with **Import Lab** in the CML web UI, no tooling needed. The tasks appear in the lab's **Notes** tab. The diagram annotations show areas and addressing.
 
-`grading.yaml` and `solution/` contain the answers. Don't open them until you've graded your attempt.
+`grading.yaml` and `solution/` contain the answers. Don't open them until you've graded your attempt. `guide.md` doesn't give the exact answers, but it does show the approach: read it after your first graded attempt, then use it to study and to fill in its per-lab companion tables.
 
 ## Tooling
 
@@ -95,8 +97,8 @@ The MCP server runs `cmlab mcp`, so it uses the same credentials as the CLI. It 
 
 1. Build the topology in CML. Add annotations (areas, subnets) and write the task sheet in **Lab Notes** (Markdown).
 2. `cmlab save "<lab title>" --out labs/<name>/lab.yaml`. This strips volatile config noise (timestamps, self-signed PKI blobs) so diffs stay clean.
-3. Write `grading.yaml`: one entry per task, with checks of the form `device` + `command` + `expect` (`contains`, `not_contains`, `regex`, `not_regex`, `count`).
-4. Put the reference solution in `solution/<node-label>.cfg`.
+3. Write `grading.yaml`: one entry per task, with checks of the form `device` + `command` + `expect` (`contains`, `not_contains`, `regex`, `not_regex`, `count`). Add an optional `traffic:` list (`device` + `command`) to generate test traffic before the checks run, for example DSCP-marked pings for QoS counters.
+4. Put the reference solution in `solution/<node-label>.cfg`, and write `guide.md` (see an existing lab's guide for the format).
 5. Verify the answer key. Both scores matter:
    ```bash
    cmlab load labs/<name> --with-solution --start --wait --title "<name> [solution]"

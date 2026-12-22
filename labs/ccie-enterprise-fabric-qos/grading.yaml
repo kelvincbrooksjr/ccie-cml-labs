@@ -1,0 +1,209 @@
+# Grading checks for "Campus Fabric, MPLS WAN and QoS (CCIE Enterprise)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+# traffic: commands run in order before any check, so QoS counters have known traffic in them.
+title: Campus Fabric, MPLS WAN and QoS (CCIE Enterprise)
+pass_mark: 70
+devices: [CP, BN, EN1, EN2, FN, PE1, P, PE2, BR]
+
+traffic:
+  - {device: P, command: clear counters Ethernet0/0}
+  - {device: EN1, command: ping vrf CORP 10.30.30.101 source Ethernet0/1 repeat 5}
+  - {device: EN1, command: ping vrf CORP 10.30.30.101 source Ethernet0/1 tos 184 repeat 50}
+  - {device: EN1, command: ping vrf CORP 10.30.30.101 source Ethernet0/1 tos 136 repeat 30}
+  - {device: EN1, command: ping vrf CORP 10.30.30.101 source Ethernet0/1 tos 224 repeat 20}
+  - {device: H-GUEST, command: ping -c 10 10.99.99.10}
+
+x-anchors:
+  isis_router: &isis_router
+    - regex: 'is-type level-2-only'
+    - regex: 'metric-style wide'
+    - regex: 'passive-interface Loopback0'
+  isis_if: &isis_if
+    - contains: 'ip router isis UNDERLAY'
+    - contains: 'isis network point-to-point'
+    - contains: 'isis authentication mode md5'
+    - contains: 'isis authentication key-chain ISIS-KC'
+  keychain: &keychain
+    - regex: '(?s)key chain ISIS-KC\s*\n\s*key 1\s*\n\s*key-string FABRIC-UL'
+  ping_ok: &ping_ok
+    - regex: '[2-9]\d* packets received|1\d+ packets received'
+  ping_fail: &ping_fail
+    - contains: ' 0 packets received'
+  border_lisp: &border_lisp
+    - regex: 'Proxy-ITR Router \(PITR\):\s+enabled RLOCs: 10\.0\.0\.2'
+    - regex: 'Proxy-ETR Router \(PETR\):\s+enabled'
+    - regex: 'Egress Tunnel Router \(ETR\):\s+disabled'
+  edge_lisp: &edge_lisp
+    - regex: 'Ingress Tunnel Router \(ITR\):\s+enabled'
+    - regex: 'Egress Tunnel Router \(ETR\):\s+enabled'
+    - regex: 'ITR Map-Resolver\(s\):\s+10\.0\.0\.1'
+    - regex: 'ETR Map-Server\(s\).*:\s+10\.0\.0\.1'
+    - regex: 'ITR use proxy ETR RLOC.*:\s+10\.0\.0\.2'
+  l3vpn_vrf: &l3vpn_vrf
+    - regex: '^ rd 100:1'
+    - regex: 'route-target export 100:1'
+    - regex: 'route-target import 100:1'
+
+tasks:
+  - id: "1.1"
+    title: IS-IS underlay
+    points: 4
+    checks:
+      - {device: CP, command: 'show running-config | section router isis', description: "NET from Loopback0, L2-only, wide, passive Lo0",
+         expect: [{regex: 'net 49\.0001\.0100\.0000\.0001\.00'}, *isis_router]}
+      - {device: BN, command: 'show running-config | section router isis', description: "NET from Loopback0, L2-only, wide, passive Lo0",
+         expect: [{regex: 'net 49\.0001\.0100\.0000\.0002\.00'}, *isis_router]}
+      - {device: EN1, command: 'show running-config | section router isis', description: "NET from Loopback0, L2-only, wide, passive Lo0",
+         expect: [{regex: 'net 49\.0001\.0100\.0000\.0011\.00'}, *isis_router]}
+      - {device: EN2, command: 'show running-config | section router isis', description: "NET from Loopback0, L2-only, wide, passive Lo0",
+         expect: [{regex: 'net 49\.0001\.0100\.0000\.0012\.00'}, *isis_router]}
+      - {device: CP, command: 'show running-config interface Ethernet0/0', description: "p2p + HMAC-MD5 key chain", expect: *isis_if}
+      - {device: BN, command: 'show running-config interface Ethernet0/0', description: "p2p + HMAC-MD5 key chain", expect: *isis_if}
+      - {device: BN, command: 'show running-config interface Ethernet0/1', description: "p2p + HMAC-MD5 key chain", expect: *isis_if}
+      - {device: BN, command: 'show running-config interface Ethernet0/2', description: "p2p + HMAC-MD5 key chain", expect: *isis_if}
+      - {device: EN1, command: 'show running-config interface Ethernet0/0', description: "p2p + HMAC-MD5 key chain", expect: *isis_if}
+      - {device: EN1, command: 'show running-config interface Ethernet0/3', description: "p2p + HMAC-MD5 key chain", expect: *isis_if}
+      - {device: EN2, command: 'show running-config interface Ethernet0/0', description: "p2p + HMAC-MD5 key chain", expect: *isis_if}
+      - {device: EN2, command: 'show running-config interface Ethernet0/3', description: "p2p + HMAC-MD5 key chain", expect: *isis_if}
+      - {device: CP, command: 'show running-config | section key chain', description: "key chain ISIS-KC key 1 FABRIC-UL", expect: *keychain}
+      - {device: EN2, command: 'show running-config | section key chain', description: "key chain ISIS-KC key 1 FABRIC-UL", expect: *keychain}
+      - {device: BN, command: show isis neighbors, description: "3 L2 adjacencies (CP, EN1, EN2)",
+         expect: [{count: {regex: '\sL2\s+Et\S+\s+\S+\s+UP\s', equals: 3}}]}
+      - {device: EN1, command: show isis neighbors, description: "2 L2 adjacencies (BN, EN2)",
+         expect: [{count: {regex: '\sL2\s+Et\S+\s+\S+\s+UP\s', equals: 2}}]}
+      - {device: EN2, command: 'show ip route 10.0.0.1', description: "CP RLOC learned via IS-IS",
+         expect: [{contains: 'Known via "isis'}]}
+
+  - id: "2.1"
+    title: Control-plane node
+    points: 3
+    checks:
+      - {device: CP, command: 'show running-config | section router lisp', description: "map-server/map-resolver, site FABRIC, one EID record per VN",
+         expect: [{regex: '^\s+map-server$'}, {regex: '^\s+map-resolver$'}, {contains: 'site FABRIC'},
+                  {contains: 'authentication-key LISP-FABRIC'},
+                  {contains: 'eid-record instance-id 4097 10.10.0.0/16 accept-more-specifics'},
+                  {contains: 'eid-record instance-id 4099 10.20.0.0/16 accept-more-specifics'},
+                  {count: {regex: 'eid-record', equals: 2}}]}
+      - {device: CP, command: show lisp instance-id 4097 ipv4 server, description: "EN1 and EN2 CORP subnets registered",
+         expect: [{regex: 'yes#?\s+10\.0\.0\.11:\d+\s+4097\s+10\.10\.10\.0/24'}, {regex: 'yes#?\s+10\.0\.0\.12:\d+\s+4097\s+10\.10\.20\.0/24'}]}
+      - {device: CP, command: show lisp instance-id 4099 ipv4 server, description: "EN1 GUEST subnet registered",
+         expect: [{regex: 'yes#?\s+10\.0\.0\.11:\d+\s+4099\s+10\.20\.10\.0/24'}]}
+
+  - id: "2.2"
+    title: Fabric edges
+    points: 4
+    checks:
+      - {device: EN1, command: show lisp instance-id 4097 ipv4, description: "CORP xTR: MR/MS = CP, PETR = BN", expect: *edge_lisp}
+      - {device: EN1, command: show lisp instance-id 4099 ipv4, description: "GUEST xTR: MR/MS = CP, PETR = BN", expect: *edge_lisp}
+      - {device: EN2, command: show lisp instance-id 4097 ipv4, description: "CORP xTR: MR/MS = CP, PETR = BN", expect: *edge_lisp}
+      - {device: EN1, command: show lisp instance-id 4097 ipv4 database, description: "10.10.10.0/24 with RLOC 10.0.0.11",
+         expect: [{contains: '10.10.10.0/24'}, {regex: '10\.0\.0\.11\s+\d+/\d+\s+\S+\s+site-self, reachable'}]}
+      - {device: EN1, command: show lisp instance-id 4099 ipv4 database, description: "10.20.10.0/24 with RLOC 10.0.0.11",
+         expect: [{contains: '10.20.10.0/24'}, {regex: '10\.0\.0\.11\s+\d+/\d+\s+\S+\s+site-self, reachable'}]}
+      - {device: EN2, command: show lisp instance-id 4097 ipv4 database, description: "10.10.20.0/24 with RLOC 10.0.0.12",
+         expect: [{contains: '10.10.20.0/24'}, {regex: '10\.0\.0\.12\s+\d+/\d+\s+\S+\s+site-self, reachable'}]}
+
+  - id: "2.3"
+    title: Border
+    points: 3
+    checks:
+      - {device: BN, command: show lisp instance-id 4097 ipv4, description: "PITR (RLOC 10.0.0.2) + PETR, not an ETR", expect: *border_lisp}
+      - {device: BN, command: show lisp instance-id 4099 ipv4, description: "PITR (RLOC 10.0.0.2) + PETR, not an ETR", expect: *border_lisp}
+
+  - id: "2.4"
+    title: Fabric connectivity
+    points: 2
+    checks:
+      - {device: H-CORP1, command: ping -c 5 10.10.20.101, description: "H-CORP1 -> H-CORP2", expect: *ping_ok}
+      - {device: H-CORP2, command: ping -c 5 10.10.10.101, description: "H-CORP2 -> H-CORP1", expect: *ping_ok}
+      - {device: H-GUEST, command: ping -c 5 10.10.10.101, description: "GUEST -> CORP must fail", expect: *ping_fail}
+
+  - id: "3.1"
+    title: Border handoff
+    points: 4
+    checks:
+      - {device: FN, command: 'show ip route vrf CORP bgp', description: "only 10.10.0.0/16 from BN in CORP",
+         expect: [{regex: '10\.10\.0\.0/16 \[20/\d+\] via 172\.16\.1\.1'}, {not_regex: '10\.10\.(10|20)\.0/24'}, {not_contains: '10.20.'}]}
+      - {device: FN, command: 'show ip route vrf GUEST bgp', description: "only 10.20.0.0/16 from BN in GUEST",
+         expect: [{regex: '10\.20\.0\.0/16 \[20/\d+\] via 172\.16\.2\.1'}, {not_contains: '10.20.10.0/24'}]}
+      - {device: BN, command: 'show running-config | include ^ip route', description: "rule 3: no static routes", expect: [{not_regex: '^ip route'}]}
+
+  - id: "3.2"
+    title: Shared services
+    points: 4
+    checks:
+      - {device: FN, command: 'show ip route vrf GUEST', description: "GUEST has SRV, no CORP or WAN prefixes",
+         expect: [{contains: '10.99.99.0/24'}, {not_regex: '10\.10\.\d+\.\d+/|10\.30\.\d+\.\d+/|100\.64\.'}]}
+      - {device: FN, command: 'show ip route vrf CORP', description: "CORP has SRV, no GUEST prefixes",
+         expect: [{contains: '10.99.99.0/24'}, {not_regex: '10\.20\.\d+\.\d+/|172\.16\.2\.'}]}
+      - {device: FN, command: 'show ip route vrf SHARED', description: "SHARED has return routes to both VNs and the branch",
+         expect: [{contains: '10.10.0.0/16'}, {contains: '10.20.0.0/16'}, {contains: '10.30.30.0/24'}]}
+      - {device: FN, command: 'show running-config | section ^router bgp|^route-map', description: "route targets only: no route-maps or VRF redistribution",
+         expect: [{not_regex: '^route-map'}, {not_regex: 'redistribute'}]}
+      - {device: H-GUEST, command: ping -c 5 10.99.99.10, description: "H-GUEST -> SRV", expect: *ping_ok}
+      - {device: H-CORP2, command: ping -c 5 10.99.99.10, description: "H-CORP2 -> SRV", expect: *ping_ok}
+
+  - id: "4.1"
+    title: L3VPN
+    points: 3
+    checks:
+      - {device: PE1, command: 'show running-config | section vrf definition CORP', description: "RD/RT 100:1", expect: *l3vpn_vrf}
+      - {device: PE2, command: 'show running-config | section vrf definition CORP', description: "RD/RT 100:1", expect: *l3vpn_vrf}
+      - {device: PE1, command: show bgp vpnv4 unicast all summary, description: "VPNv4 session to PE2 Loopback0 up",
+         expect: [{regex: '^10\.100\.0\.2\s+4\s+100\s+(\d+\s+){5}\S+\s+\d+\s*$'}]}
+      - {device: PE1, command: show ip bgp summary, description: "no IPv4 unicast session to PE2", expect: [{not_contains: '10.100.0.2'}]}
+      - {device: PE2, command: show ip bgp summary, description: "no IPv4 unicast session to PE1", expect: [{not_contains: '10.100.0.1'}]}
+
+  - id: "4.2"
+    title: PE-CE routing
+    points: 3
+    checks:
+      - {device: PE1, command: show bgp vpnv4 unicast all summary, description: "eBGP to FN (65002) up",
+         expect: [{regex: '^100\.64\.1\.1\s+4\s+65002\s+(\d+\s+){5}\S+\s+\d+\s*$'}]}
+      - {device: PE2, command: show bgp vpnv4 unicast all summary, description: "eBGP to BR (65003) up",
+         expect: [{regex: '^100\.64\.2\.2\s+4\s+65003\s+(\d+\s+){5}\S+\s+\d+\s*$'}]}
+      - {device: BR, command: show ip route bgp, description: "branch has CORP EID space and SRV, no GUEST",
+         expect: [{contains: '10.10.0.0/16'}, {contains: '10.99.99.0/24'}, {not_contains: '10.20.'}]}
+      - {device: FN, command: 'show ip route vrf CORP bgp', description: "fusion learns the branch LAN from PE1",
+         expect: [{regex: '10\.30\.30\.0/24 \[20/\d+\] via 100\.64\.1\.2'}]}
+
+  - id: "4.3"
+    title: End-to-end
+    points: 2
+    checks:
+      - {device: H-BR, command: ping -c 5 10.10.10.101, description: "H-BR -> H-CORP1", expect: *ping_ok}
+      - {device: H-BR, command: ping -c 5 10.10.20.101, description: "H-BR -> H-CORP2", expect: *ping_ok}
+      - {device: H-BR, command: ping -c 5 10.99.99.10, description: "H-BR -> SRV", expect: *ping_ok}
+      - {device: H-BR, command: ping -c 5 10.20.10.101, description: "H-BR -> H-GUEST must fail", expect: *ping_fail}
+
+  - id: "5.1"
+    title: Guest marking
+    points: 2
+    checks:
+      - {device: EN1, command: show policy-map interface Ethernet0/2 input, description: "ingress policy re-marks guest traffic to CS1",
+         expect: [{contains: 'Service-policy input'}, {regex: '(?s)QoS Set\s+dscp cs1\s+Packets marked [1-9]'}]}
+
+  - id: "5.2"
+    title: WAN hierarchical QoS
+    points: 5
+    checks:
+      - {device: FN, command: show policy-map interface Ethernet0/2 output, description: "20 Mbps shaper, EF LLQ 4 Mbps with traffic, AF41 40%/CS1 5% remaining, fair-queue",
+         expect: [{contains: 'Service-policy output'}, {contains: 'shape (average) cir 20000000'},
+                  {regex: '(?s)dscp ef \(46\)\s*\n\s+[1-9]\d* packets.{0,300}?Priority: 4000 kbps'},
+                  {regex: '(?s)dscp af41 \(34\)\s*\n\s+[1-9]\d* packets.{0,500}?bandwidth remaining 40%'},
+                  {regex: '(?s)dscp cs1 \(8\).{0,500}?bandwidth remaining 5%'},
+                  {regex: '(?s)Class-map: class-default.*Class-map: class-default.*Fair-queue'}]}
+
+  - id: "5.3"
+    title: MPLS EXP
+    points: 3
+    checks:
+      - {device: P, command: show policy-map interface Ethernet0/0 input, description: "EF arrives as EXP 5, AF41 as EXP 4, CS7 not as EXP 7",
+         expect: [{regex: 'Class-map: EXP5 \(match-any\)\s*\n\s+(5\d|[6-9]\d|\d{3,}) packets'},
+                  {regex: 'Class-map: EXP4 \(match-any\)\s*\n\s+(3\d|[4-9]\d|\d{3,}) packets'},
+                  {regex: 'Class-map: EXP7 \(match-any\)\s*\n\s+0 packets'}]}
+      - {device: PE1, command: show policy-map interface Ethernet0/0 input, description: "PE1 sets EXP on imposition",
+         expect: [{contains: 'Service-policy input'}, {regex: 'mpls experimental imposition 0|mpls exp imposition 0'}]}

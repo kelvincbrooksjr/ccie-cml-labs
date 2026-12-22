@@ -1,0 +1,4 @@
+level: CCIE
+track: Enterprise
+time: 5h
+topics: [LISP fabric (SD-Access style), IS-IS underlay, VRF-lite handoff, fusion route leaking, MPLS L3VPN, hierarchical QoS, DSCP to EXP]
