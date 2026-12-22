@@ -1,0 +1,126 @@
+# Grading checks for "DMVPN Phase 3 with EIGRP (CCNP Enterprise)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+# Note: commands run per device in order of first appearance, and identical commands run once.
+title: DMVPN Phase 3 with EIGRP (CCNP Enterprise)
+pass_mark: 70
+devices: [ISPA, ISPB, HQ, BR1, BR2, HOST-HQ, HOST-BR1, HOST-BR2]
+
+x-anchors:
+  spoke_reg: &spoke_reg
+    - contains: "Type:Spoke"
+    - regex: '1\.2\.1\.1\s+172\.16\.0\.1\s+UP'
+  spoke_tun: &spoke_tun
+    - contains: "tunnel mode gre multipoint"
+    - contains: "tunnel source Ethernet0/1"
+    - contains: "ip nhrp network-id 1"
+    - contains: "ip nhrp authentication CISCO"
+    - regex: 'ip nhrp nhs 172\.16\.0\.1'
+    - regex: 'ip nhrp (nhs 172\.16\.0\.1 nbma 1\.2\.1\.1 multicast|map multicast 1\.2\.1\.1)'
+  ipsec: &ipsec
+    - contains: "esp-256-aes esp-sha512-hmac"
+    - contains: "{Transport"
+    - not_contains: "{Tunnel"
+    - regex: '#pkts encaps: [1-9]'
+  isakmp_policy: &isakmp_policy
+    - contains: "encryption aes 256"
+    - contains: "hash sha512"
+    - contains: "authentication pre-share"
+    - contains: "group 20"
+  eigrp_ifs: &eigrp_ifs
+    - regex: '^Tu0\s'
+    - not_regex: '^Et0/[01]\s'
+  mtu: &mtu
+    - regex: '^ ip mtu 1400'
+    - regex: '^ ip tcp adjust-mss 1360'
+  host_ping: &host_ping
+    - regex: '[3-5] packets received'
+  no_lans: &no_lans
+    - not_contains: "192.168."
+
+tasks:
+  - id: "1.1"
+    title: DMVPN hub
+    points: 3
+    checks:
+      - {device: HQ, command: show dmvpn, description: "hub with both spokes registered dynamically",
+         expect: [{contains: "Type:Hub"}, {regex: '1\.3\.1\.1\s+172\.16\.0\.2\s+UP\s+\S+\s+D'}, {regex: '1\.4\.1\.1\s+172\.16\.0\.3\s+UP\s+\S+\s+D'}]}
+      - {device: HQ, command: show running-config interface Tunnel0, description: "mGRE, network-id 1, auth CISCO (multicast to spokes is proven by Task 2.1; map multicast dynamic is the default and hidden on IOS-XE)",
+         expect: [{contains: "tunnel mode gre multipoint"}, {contains: "tunnel source Ethernet0/1"}, {contains: "ip nhrp network-id 1"},
+                  {contains: "ip nhrp authentication CISCO"}]}
+
+  - id: "1.2"
+    title: DMVPN spokes
+    points: 3
+    checks:
+      - {device: BR1, command: show dmvpn, description: "BR1 registered with HQ", expect: *spoke_reg}
+      - {device: BR2, command: show dmvpn, description: "BR2 registered with HQ", expect: *spoke_reg}
+      - {device: BR1, command: show running-config interface Tunnel0, description: "mGRE spoke, NHS = HQ, multicast to hub", expect: *spoke_tun}
+      - {device: BR2, command: show running-config interface Tunnel0, description: "mGRE spoke, NHS = HQ, multicast to hub", expect: *spoke_tun}
+
+  - id: "1.3"
+    title: IPsec protection
+    points: 3
+    checks:
+      - {device: HQ, command: show crypto isakmp sa, description: "IKEv1 SAs to both spokes", expect: [{count: {regex: 'QM_IDLE', min: 2}}]}
+      - {device: HQ, command: show crypto ipsec sa, description: "ESP AES-256/SHA-512, transport mode, traffic encrypted", expect: *ipsec}
+      - {device: BR1, command: show crypto ipsec sa, description: "ESP AES-256/SHA-512, transport mode, traffic encrypted", expect: *ipsec}
+      - {device: BR2, command: show crypto ipsec sa, description: "ESP AES-256/SHA-512, transport mode, traffic encrypted", expect: *ipsec}
+      - {device: HQ, command: 'show running-config | section crypto isakmp policy', description: "AES-256, SHA-512, PSK, group 20", expect: *isakmp_policy}
+      - {device: BR1, command: 'show running-config | section crypto isakmp policy', description: "AES-256, SHA-512, PSK, group 20", expect: *isakmp_policy}
+
+  - id: "2.1"
+    title: EIGRP over DMVPN
+    points: 3
+    checks:
+      - {device: HQ, command: show ip eigrp neighbors, description: "HQ has both spokes as EIGRP neighbors on Tu0",
+         expect: [{count: {regex: '^\d+\s+172\.16\.0\.[23]\s+Tu0', equals: 2}}]}
+      - {device: HQ, command: show ip eigrp interfaces, description: "only Tu0 sends hellos (LAN passive, WAN not in EIGRP)", expect: *eigrp_ifs}
+      - {device: BR1, command: show ip eigrp interfaces, description: "only Tu0 sends hellos (LAN passive, WAN not in EIGRP)", expect: *eigrp_ifs}
+      - {device: BR2, command: show ip eigrp interfaces, description: "only Tu0 sends hellos (LAN passive, WAN not in EIGRP)", expect: *eigrp_ifs}
+      - {device: HQ, command: show ip route 192.168.2.0, description: "spoke LAN learned via EIGRP", expect: [{contains: 'Known via "eigrp 1"'}]}
+      - {device: HQ, command: show ip route 192.168.3.0, description: "spoke LAN learned via EIGRP", expect: [{contains: 'Known via "eigrp 1"'}]}
+
+  - id: "2.2"
+    title: Stub spokes
+    points: 2
+    checks:
+      - {device: HQ, command: show ip eigrp neighbors detail, description: "both spokes are connected-only stubs",
+         expect: [{count: {regex: 'Stub Peer Advertising \(CONNECTED \) Routes', equals: 2}}]}
+
+  - id: "2.3"
+    title: Hub summary
+    points: 2
+    checks:
+      - {device: BR1, command: show ip route eigrp, description: "only 192.168.0.0/16 from HQ",
+         expect: [{regex: '^D\s+192\.168\.0\.0/16'}, {not_regex: '^D\s+192\.168\.[13]\.0'}]}
+      - {device: BR2, command: show ip route eigrp, description: "only 192.168.0.0/16 from HQ",
+         expect: [{regex: '^D\s+192\.168\.0\.0/16'}, {not_regex: '^D\s+192\.168\.[12]\.0'}]}
+
+  - id: "2.4"
+    title: Phase 3 shortcuts
+    points: 3
+    checks:
+      - {device: BR1, command: ping 192.168.3.1 source Ethernet0/0 repeat 10, description: "trigger spoke-to-spoke traffic",
+         expect: [{regex: 'Success rate is (100|90|80) percent'}]}
+      - {device: BR1, command: show ip route nhrp, description: "NHRP shortcut to BR2's LAN via BR2's tunnel address",
+         expect: [{regex: '192\.168\.3\.0/24 .*via 172\.16\.0\.3'}]}
+
+  - id: "3.1"
+    title: MTU and MSS
+    points: 1
+    checks:
+      - {device: HQ, command: show running-config interface Tunnel0, description: "ip mtu 1400, adjust-mss 1360", expect: *mtu}
+      - {device: BR1, command: show running-config interface Tunnel0, description: "ip mtu 1400, adjust-mss 1360", expect: *mtu}
+      - {device: BR2, command: show running-config interface Tunnel0, description: "ip mtu 1400, adjust-mss 1360", expect: *mtu}
+
+  - id: "3.2"
+    title: End to end
+    points: 1
+    checks:
+      - {device: HOST-BR1, command: ping -c 5 192.168.3.101, description: "HOST-BR1 -> HOST-BR2", expect: *host_ping}
+      - {device: HOST-BR1, command: ping -c 5 192.168.1.101, description: "HOST-BR1 -> HOST-HQ", expect: *host_ping}
+      - {device: ISPA, command: show ip route, description: "provider never learns the LANs", expect: *no_lans}
+      - {device: ISPB, command: show ip route, description: "provider never learns the LANs", expect: *no_lans}

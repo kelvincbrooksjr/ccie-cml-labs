@@ -38,11 +38,16 @@ REPO = Path(__file__).resolve().parent.parent
 # CML licenses cap the number of *running* nodes. Unmanaged switches and external
 # connectors are free; every other node (routers, switches, servers, hosts) counts.
 NO_LICENSE = {"unmanaged_switch", "external_connector"}
-# Smallest CML edition that can run a lab, by licensed node count (check Cisco for current limits).
-TIERS = [("Free", 5), ("Personal", 20), ("Personal Plus", 40)]
+# CML 2.11+ meters two pools: network devices (routers, switches, firewalls, wireless) and
+# auxiliary nodes (servers, hosts). Free = 5 network + 5 auxiliary; before 2.11 Free was 5 in total.
+AUX_DEFS = {"server", "alpine", "ubuntu", "desktop", "chrome", "firefox", "net-tools", "nginx", "dnsmasq",
+            "radius", "tacplus", "syslog", "splunk", "trex", "wan_emulator", "snort", "thousandeyes-ea"}
+# (edition, network limit, auxiliary limit, total limit) - smallest first. Check Cisco for current limits.
+EDITIONS = [("Free", None, None, 5),
+            ("Free (2.11+)", 5, 5, None),
+            ("Personal", None, None, 20),
+            ("Personal Plus", None, None, 40)]
 TIER_ABOVE = "Enterprise / Higher-Ed"
-# Default RAM (MB) allocated per node type, from CML 2.10 node definitions. The allocation is
-# a ceiling: IOL nodes typically use well under their allocation.
 NODE_RAM_MB = {
     "iol-xe": 1024, "iol-xe-serial-4eth": 1024, "ioll2-xe": 1024, "iosv": 512, "iosvl2": 768,
     "csr1000v": 3072, "cat8000v": 4096, "iosxrv9000": 20480, "xrd": 3072, "frr": 256,
@@ -54,10 +59,13 @@ NODE_RAM_MB = {
 RUNNING_STATES = {"BOOTED", "STARTED", "QUEUED"}
 
 
-def tier_for(licensed: int) -> str:
-    for name, cap in TIERS:
-        if licensed <= cap:
-            return name
+def tier_for(network: int, aux: int = 0) -> str:
+    for name, net_cap, aux_cap, total_cap in EDITIONS:
+        if total_cap is not None and network + aux > total_cap:
+            continue
+        if net_cap is not None and (network > net_cap or aux > aux_cap):
+            continue
+        return name
     return TIER_ABOVE
 
 
@@ -77,7 +85,10 @@ def topo_footprint(topo: dict) -> dict:
     types: dict[str, int] = {}
     for n in licensed:
         types[n["node_definition"]] = types.get(n["node_definition"], 0) + 1
-    return {"licensed": len(licensed), "total": len(nodes), "tier": tier_for(len(licensed)),
+    aux = sum(1 for n in licensed if n["node_definition"] in AUX_DEFS)
+    network = len(licensed) - aux
+    return {"licensed": len(licensed), "network": network, "aux": aux, "total": len(nodes),
+            "tier": tier_for(network, aux),
             "ram_gb": round(ram / 1024, 1), "types": types, "unknown_ram": sorted(unknown)}
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 IOS_FAMILY = ("iol", "ios", "csr", "cat8", "cat9", "xr")
@@ -557,7 +568,8 @@ def cmd_load(a):
         title = a.title or f"{title} [solution]"
     cml = Cml(load_settings())
     fp = topo_footprint(topo)
-    print(f"footprint: {fp['licensed']} licensed nodes ({fp['tier']} edition or higher), ~{fp['ram_gb']} GB RAM allocated")
+    print(f"footprint: {fp['network']} network + {fp['aux']} host nodes ({fp['tier']} edition or higher), "
+          f"~{fp['ram_gb']} GB RAM allocated")
     if a.start:
         ensure_capacity(cml, fp["licensed"], a.make_room, Path(a.save_dir))
     res = cml.import_yaml(dump_yaml(normalize_for_import(topo)), title=title)
@@ -618,7 +630,7 @@ def ensure_capacity(cml: Cml, need: int, make_room: bool, save_dir: Path | None,
     running = sorted((u for u in usage if u["running"]), key=lambda u: -u["running"])
     if need > limit:
         raise CmlError(f"lab needs {need} licensed nodes but this server is licensed for {limit}; "
-                       f"it needs a larger CML edition ({tier_for(need)})")
+                       f"it needs a larger CML edition")
     if not make_room:
         names = ", ".join(f"'{u['lab']['lab_title']}' ({u['running']})" for u in running)
         raise CmlError(f"lab needs {need} licensed nodes, only {free}/{limit} free. Running: {names}. "
@@ -667,16 +679,23 @@ CATALOG_START, CATALOG_END = "<!-- catalog:start -->", "<!-- catalog:end -->"
 
 
 def catalog_table(root: Path) -> str:
-    rows = ["| Lab | Level | Topics | Time | Points | Licensed nodes | Min. CML edition | RAM (alloc.) |",
-            "|---|---|---|---|---|---|---|---|"]
-    for d in sorted(p for p in (root / "labs").iterdir() if (p / "lab.yaml").exists()):
+    rows = ["| Lab | Level | Track | Topics | Time | Points | Network nodes | Host nodes | Min. CML edition | RAM (alloc.) |",
+            "|---|---|---|---|---|---|---|---|---|---|"]
+    rank = {"CCNA": 0, "CCNP": 1, "CCIE": 2}
+
+    def meta_of(d: Path) -> dict:
+        return yaml.safe_load((d / "meta.yaml").read_text()) or {} if (d / "meta.yaml").exists() else {}
+
+    dirs = [p for p in (root / "labs").iterdir() if (p / "lab.yaml").exists()]
+    for d in sorted(dirs, key=lambda d: (rank.get(str(meta_of(d).get("level", "")).split()[0] if meta_of(d).get("level") else "", 9), d.name)):
         topo = yaml.safe_load((d / "lab.yaml").read_text())
-        meta = yaml.safe_load((d / "meta.yaml").read_text()) if (d / "meta.yaml").exists() else {}
+        meta = meta_of(d)
         g = yaml.safe_load((d / "grading.yaml").read_text()) if (d / "grading.yaml").exists() else {}
         fp = topo_footprint(topo)
         pts = sum(t.get("points", 0) for t in g.get("tasks", []))
-        rows.append(f"| [{d.name}](labs/{d.name}) | {meta.get('level', '?')} | {', '.join(meta.get('topics', []))} "
-                    f"| {meta.get('time', '?')} | {pts} | {fp['licensed']} | {fp['tier']} | {fp['ram_gb']} GB |")
+        rows.append(f"| [{d.name}](labs/{d.name}) | {meta.get('level', '?')} | {meta.get('track', '?')} "
+                    f"| {', '.join(meta.get('topics', []))} | {meta.get('time', '?')} | {pts} | {fp['network']} "
+                    f"| {fp['aux']} | {fp['tier']} | {fp['ram_gb']} GB |")
     return "\n".join(rows)
 
 
@@ -792,7 +811,12 @@ def cmd_check(a):
         if not (topo.get("lab", {}).get("notes") or "").strip():
             problems.append("lab.notes (task sheet) is empty")
         if not (d / "meta.yaml").exists():
-            problems.append("no meta.yaml (level, time, topics)")
+            problems.append("no meta.yaml (level, track, time, topics)")
+        else:
+            meta = yaml.safe_load((d / "meta.yaml").read_text()) or {}
+            for k in ("level", "track", "time", "topics"):
+                if not meta.get(k):
+                    problems.append(f"meta.yaml: missing {k}")
         fp = topo_footprint(topo)
         if fp["unknown_ram"]:
             problems.append(f"unknown RAM for node types {fp['unknown_ram']}: add them to NODE_RAM_MB")

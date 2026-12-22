@@ -1,4 +1,5 @@
 # Catalog metadata (README table is generated from this + lab.yaml + grading.yaml: run `cmlab catalog`)
-level: CCIE EI
+level: CCIE
+track: Enterprise Infrastructure
 time: 3h
 topics: [RR + dynamic neighbors, next-hop-self, MD5, GTSM, allowas-in, local-pref, conditional default, aggregate + unsuppress-map, no-transit, provider communities, no-export, maximum-prefix]

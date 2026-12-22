@@ -1,0 +1,83 @@
+# Grading checks for "DMVPN Phase 3 with BGP (CCNP Enterprise)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+# Note: commands run per device in order of first appearance, and identical commands run once.
+title: DMVPN Phase 3 with BGP (CCNP Enterprise)
+pass_mark: 70
+devices: [ISPA, ISPB, HQ, BR1, BR2, HOST-HQ, HOST-BR1, HOST-BR2]
+
+x-anchors:
+  host_ping: &host_ping
+    - regex: '[3-5] packets received'
+  no_lans: &no_lans
+    - not_contains: "192.168."
+
+tasks:
+  - id: "1.1"
+    title: iBGP hub (dynamic neighbors, RR)
+    points: 4
+    checks:
+      - {device: HQ, command: show ip bgp summary, description: "both spokes are dynamic neighbors and Established",
+         expect: [{regex: '^\*172\.16\.0\.2\s+4\s+65001\s.*\s\d+\s*$'}, {regex: '^\*172\.16\.0\.3\s+4\s+65001\s.*\s\d+\s*$'},
+                  {contains: "BGP router identifier 172.16.0.1,"}]}
+      - {device: HQ, command: 'show running-config | section router bgp', description: "listen range, RR clients, no per-spoke neighbors",
+         expect: [{regex: 'bgp listen range 172\.16\.0\.0/24 peer-group \S+'}, {regex: 'neighbor \S+ route-reflector-client'},
+                  {not_regex: '^ neighbor 172\.16\.0\.\d+ '}]}
+      - {device: BR1, command: show ip bgp summary, description: "BR1 peers only with HQ",
+         expect: [{regex: '^172\.16\.0\.1\s+4\s+65001\s.*\s\d+\s*$'}, {not_regex: '^\*?172\.16\.0\.3\s'}]}
+      - {device: BR2, command: show ip bgp summary, description: "BR2 peers only with HQ",
+         expect: [{regex: '^172\.16\.0\.1\s+4\s+65001\s.*\s\d+\s*$'}, {not_regex: '^\*?172\.16\.0\.2\s'}]}
+
+  - id: "1.2"
+    title: Spokes
+    points: 3
+    checks:
+      - {device: BR1, command: show ip bgp summary, description: "RID = Tunnel0", expect: [{contains: "BGP router identifier 172.16.0.2,"}]}
+      - {device: BR2, command: show ip bgp summary, description: "RID = Tunnel0", expect: [{contains: "BGP router identifier 172.16.0.3,"}]}
+      - {device: HQ, command: show ip route 192.168.2.0, description: "BR1 LAN learned via iBGP", expect: [{contains: 'Known via "bgp 65001"'}]}
+      - {device: HQ, command: show ip route 192.168.3.0, description: "BR2 LAN learned via iBGP", expect: [{contains: 'Known via "bgp 65001"'}]}
+      - {device: BR1, command: 'show running-config | section router bgp', description: "network statement, no redistribution",
+         expect: [{regex: 'network 192\.168\.2\.0'}, {not_contains: "redistribute"}]}
+      - {device: BR2, command: 'show running-config | section router bgp', description: "network statement, no redistribution",
+         expect: [{regex: 'network 192\.168\.3\.0'}, {not_contains: "redistribute"}]}
+
+  - id: "2.1"
+    title: Hub summary
+    points: 3
+    checks:
+      - {device: BR1, command: show ip bgp, description: "only 192.168.0.0/16 from HQ",
+         expect: [{contains: "192.168.0.0/16"}, {not_regex: '192\.168\.[13]\.0\s'}]}
+      - {device: BR2, command: show ip bgp, description: "only 192.168.0.0/16 from HQ",
+         expect: [{contains: "192.168.0.0/16"}, {not_regex: '192\.168\.[12]\.0\s'}]}
+      - {device: HQ, command: show ip route 192.168.3.0, description: "HQ keeps the spoke /24s", expect: [{contains: 'Known via "bgp 65001"'}]}
+
+  - id: "2.2"
+    title: Phase 3 shortcuts
+    points: 6
+    checks:
+      - {device: BR1, command: ping 192.168.3.1 source Ethernet0/0 repeat 10, description: "trigger spoke-to-spoke traffic",
+         expect: [{regex: 'Success rate is (100|90|80) percent'}]}
+      - {device: BR1, command: show ip route nhrp, description: "NHRP shortcut to BR2's LAN via BR2's tunnel address",
+         expect: [{regex: '192\.168\.3\.0/24 .*via 172\.16\.0\.3'}]}
+
+  - id: "2.3"
+    title: Failure detection (timers on HQ)
+    points: 2
+    checks:
+      - {device: BR1, command: 'show ip bgp neighbors 172.16.0.1 | include hold time', description: "negotiated hold 30 / keepalive 10",
+         expect: [{regex: 'hold time is 30, keepalive interval is 10 seconds'}]}
+      - {device: BR2, command: 'show ip bgp neighbors 172.16.0.1 | include hold time', description: "negotiated hold 30 / keepalive 10",
+         expect: [{regex: 'hold time is 30, keepalive interval is 10 seconds'}]}
+      - {device: BR1, command: 'show running-config | include timers', description: "configured on HQ only", expect: [{not_contains: "timers"}]}
+      - {device: BR2, command: 'show running-config | include timers', description: "configured on HQ only", expect: [{not_contains: "timers"}]}
+
+  - id: "3.1"
+    title: End to end
+    points: 2
+    checks:
+      - {device: HOST-BR1, command: ping -c 5 192.168.3.101, description: "HOST-BR1 -> HOST-BR2", expect: *host_ping}
+      - {device: HOST-BR1, command: ping -c 5 192.168.1.101, description: "HOST-BR1 -> HOST-HQ", expect: *host_ping}
+      - {device: ISPA, command: show ip route, description: "provider never learns the LANs", expect: *no_lans}
+      - {device: ISPB, command: show ip route, description: "provider never learns the LANs", expect: *no_lans}

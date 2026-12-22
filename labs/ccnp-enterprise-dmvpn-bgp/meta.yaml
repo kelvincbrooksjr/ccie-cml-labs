@@ -1,0 +1,4 @@
+level: CCNP
+track: Enterprise
+time: 90m
+topics: [iBGP over DMVPN, dynamic neighbors, route reflector, aggregate summary-only, Phase 3, BGP timers]

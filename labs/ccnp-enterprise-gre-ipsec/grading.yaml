@@ -1,0 +1,91 @@
+# Grading checks for "Site-to-Site GRE over IPsec (CCNP Enterprise)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+title: Site-to-Site GRE over IPsec (CCNP Enterprise)
+pass_mark: 70
+devices: [ISPA, ISPB, HQ, BR1, HOST-HQ, HOST-BR1]
+
+x-anchors:
+  ikev2: &ikev2
+    - regex: '\sREADY\s'
+    - regex: 'Encr: AES-CBC, keysize: 256, PRF: SHA512, Hash: SHA512, DH Grp:20, Auth sign: PSK, Auth verify: PSK'
+  ipsec: &ipsec
+    - contains: "esp-256-aes esp-sha512-hmac"
+    - contains: "Transport"
+    - not_contains: "{Tunnel"
+  no_crypto_map: &no_crypto_map
+    - not_regex: '^\s*crypto map'
+  tunnel_up: &tunnel_up
+    - contains: "Tunnel0 is up, line protocol is up"
+    - contains: "Tunnel protocol/transport GRE/IP"
+    - regex: 'Tunnel protection via IPSec'
+  host_ping: &host_ping
+    - regex: '[3-5] packets received'
+  no_lans: &no_lans
+    - not_contains: "192.168."
+
+tasks:
+  - id: "1.1"
+    title: IKEv2
+    points: 4
+    checks:
+      - {device: HQ, command: show crypto ikev2 sa, description: "IKEv2 SA up with AES-CBC-256/SHA-512/group 20/PSK", expect: *ikev2}
+      - {device: BR1, command: show crypto ikev2 sa, description: "IKEv2 SA up with AES-CBC-256/SHA-512/group 20/PSK", expect: *ikev2}
+
+  - id: "1.2"
+    title: IPsec (ESP, transport mode, profile)
+    points: 3
+    checks:
+      - {device: HQ, command: show crypto ipsec sa, description: "ESP AES-256/SHA-512 in transport mode", expect: *ipsec}
+      - {device: BR1, command: show crypto ipsec sa, description: "ESP AES-256/SHA-512 in transport mode", expect: *ipsec}
+      - {device: HQ, command: 'show running-config | include crypto map', description: "rule 3: no crypto maps", expect: *no_crypto_map}
+      - {device: BR1, command: 'show running-config | include crypto map', description: "rule 3: no crypto maps", expect: *no_crypto_map}
+
+  - id: "2.1"
+    title: GRE tunnel with IPsec protection
+    points: 4
+    checks:
+      - {device: HQ, command: show interfaces Tunnel0, description: "GRE, protected, up, 172.16.0.1/30",
+         expect: [{contains: "Tunnel0 is up, line protocol is up"}, {contains: "Tunnel protocol/transport GRE/IP"},
+                  {regex: 'Tunnel protection via IPSec'}, {contains: "Internet address is 172.16.0.1/30"}, {contains: "Tunnel source 1.2.1.1 (Ethernet0/1)"}]}
+      - {device: BR1, command: show interfaces Tunnel0, description: "GRE, protected, up, 172.16.0.2/30",
+         expect: [{contains: "Tunnel0 is up, line protocol is up"}, {contains: "Tunnel protocol/transport GRE/IP"},
+                  {regex: 'Tunnel protection via IPSec'}, {contains: "Internet address is 172.16.0.2/30"}, {contains: "Tunnel source 1.3.1.1 (Ethernet0/1)"}]}
+
+  - id: "2.2"
+    title: MTU and MSS
+    points: 2
+    checks:
+      - {device: HQ, command: 'show running-config interface Tunnel0', description: "ip mtu 1400, adjust-mss 1360",
+         expect: [{regex: '^ ip mtu 1400'}, {regex: '^ ip tcp adjust-mss 1360'}]}
+      - {device: BR1, command: 'show running-config interface Tunnel0', description: "ip mtu 1400, adjust-mss 1360",
+         expect: [{regex: '^ ip mtu 1400'}, {regex: '^ ip tcp adjust-mss 1360'}]}
+
+  - id: "3.1"
+    title: OSPF over the tunnel
+    points: 4
+    checks:
+      - {device: HQ, command: show ip ospf interface brief, description: "process 10 area 0 on Tu0 + Et0/0 only",
+         expect: [{regex: '^Tu0\s+10\s+0\s'}, {regex: '^Et0/0\s+10\s+0\s'}, {not_regex: '^Et0/1\s'}]}
+      - {device: BR1, command: show ip ospf interface brief, description: "process 10 area 0 on Tu0 + Et0/0 only",
+         expect: [{regex: '^Tu0\s+10\s+0\s'}, {regex: '^Et0/0\s+10\s+0\s'}, {not_regex: '^Et0/1\s'}]}
+      - {device: HQ, command: show ip ospf interface Ethernet0/0, description: "LAN passive", expect: [{contains: "No Hellos (Passive interface)"}]}
+      - {device: BR1, command: show ip ospf interface Ethernet0/0, description: "LAN passive", expect: [{contains: "No Hellos (Passive interface)"}]}
+      - {device: HQ, command: 'show ip protocols | include Router ID', description: "RID = Tunnel0", expect: [{contains: "Router ID 172.16.0.1"}]}
+      - {device: BR1, command: 'show ip protocols | include Router ID', description: "RID = Tunnel0", expect: [{contains: "Router ID 172.16.0.2"}]}
+      - {device: HQ, command: show ip route 192.168.2.0, description: "BR1 LAN via the tunnel",
+         expect: [{contains: 'Known via "ospf 10"'}, {contains: "via Tunnel0"}]}
+      - {device: BR1, command: show ip route 192.168.1.0, description: "HQ LAN via the tunnel",
+         expect: [{contains: 'Known via "ospf 10"'}, {contains: "via Tunnel0"}]}
+
+  - id: "4.1"
+    title: End to end
+    points: 3
+    checks:
+      - {device: HOST-HQ, command: ping -c 5 192.168.2.101, description: "HOST-HQ -> HOST-BR1", expect: *host_ping}
+      - {device: HOST-BR1, command: ping -c 5 192.168.1.101, description: "HOST-BR1 -> HOST-HQ", expect: *host_ping}
+      - {device: HQ, command: 'show crypto ipsec sa | include encaps', description: "traffic is encrypted", expect: [{regex: '#pkts encaps: [1-9]'}]}
+      - {device: ISPA, command: show ip route, description: "provider never learns the LANs", expect: *no_lans}
+      - {device: ISPB, command: show ip route, description: "provider never learns the LANs", expect: *no_lans}

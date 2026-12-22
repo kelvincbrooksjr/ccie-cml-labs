@@ -1,0 +1,4 @@
+level: CCNP
+track: Enterprise
+time: 90m
+topics: [IKEv2, GRE over IPsec, IPsec profile, OSPF over GRE, MTU/MSS]
