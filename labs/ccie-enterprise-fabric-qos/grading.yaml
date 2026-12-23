@@ -141,8 +141,8 @@ tasks:
          expect: [{contains: '10.99.99.0/24'}, {not_regex: '10\.20\.\d+\.\d+/|172\.16\.2\.'}]}
       - {device: FN, command: 'show ip route vrf SHARED', description: "SHARED has return routes to both VNs and the branch",
          expect: [{contains: '10.10.0.0/16'}, {contains: '10.20.0.0/16'}, {contains: '10.30.30.0/24'}]}
-      - {device: FN, command: 'show running-config | section ^router bgp|^route-map', description: "route targets only: no route-maps or VRF redistribution",
-         expect: [{not_regex: '^route-map'}, {not_regex: 'redistribute'}]}
+      - {device: FN, command: 'show running-config | section ^router bgp|^route-map|^vrf definition', description: "route targets only: no route-maps, route replication or import/export maps between VRFs (redistribute connected to originate SRV is allowed)",
+         expect: [{not_regex: '^route-map'}, {not_regex: '^\s*redistribute (?!connected\b)'}, {not_regex: 'route-replicate|(import|export) ipv4 unicast (\d+ )?map'}]}
       - {device: H-GUEST, command: ping -c 5 10.99.99.10, description: "H-GUEST -> SRV", expect: *ping_ok}
       - {device: H-CORP2, command: ping -c 5 10.99.99.10, description: "H-CORP2 -> SRV", expect: *ping_ok}
 
