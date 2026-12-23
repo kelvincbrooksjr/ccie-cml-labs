@@ -128,10 +128,10 @@ Copy this section into your notes for each attempt. Fill in the rejected alterna
 
 **Constraints:** no static routes, don't configure ISPA or ISPB, keep the hub summary
 
-| Requirement | Command | Mode | Why | Rejected alternative |
-| --- | --- | --- | --- | --- |
+| Requirement                              | Command                | Mode  | Why                        | Rejected alternative                    |
+| ---------------------------------------- | ---------------------- | ----- | -------------------------- | --------------------------------------- |
 | Example: spokes advertise only connected | `eigrp stub connected` | EIGRP | Exactly what the task says | `eigrp stub`; also advertises summaries |
-|  |  |  |  |  |
+|                                          |                        |       |                            |                                         |
 
 | Break test | Expected result | Actual result |
 | --- | --- | --- |

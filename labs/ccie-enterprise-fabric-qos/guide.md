@@ -85,6 +85,7 @@ Interface: `ip router isis`, `isis network point-to-point`, `isis authentication
 | Situation | Command | Mode | Watch for |
 | --- | --- | --- | --- |
 | Advertise the EID summary to the fusion | `redistribute lisp` | AF ipv4 vrf (border) | Needs the route-export above; static routes are banned |
+| Originate the shared-services subnet into BGP | `network 10.99.99.0 mask 255.255.255.0` | AF ipv4 vrf SHARED (fusion) | `redistribute connected` also works and is allowed (it isn't redistribution *between* VRFs), but it leaks any interface added to SHARED later |
 | Shared services visible in both VNs | `route-target import <shared-rt>` in each VN | vrf definition (fusion) | Local import works with no VPNv4 neighbors |
 | Shared services reach both VNs | `route-target import <corp-rt>` and `<guest-rt>` in SHARED | vrf definition (fusion) |  |
 | VNs stay isolated | Never import one VN's RT into the other | | Imported routes keep their original RTs, so they aren't re-exported |
