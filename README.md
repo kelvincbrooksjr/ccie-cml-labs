@@ -12,6 +12,7 @@ CCNP/CCIE-style practice labs for [Cisco Modeling Labs](https://www.cisco.com/go
 | [ccnp-enterprise-gre-ipsec](labs/ccnp-enterprise-gre-ipsec) | CCNP | Enterprise | IKEv2, GRE over IPsec, IPsec profile, OSPF over GRE, MTU/MSS | 90m | 20 | 4 | 2 | Free (2.11+) | 4.2 GB |
 | [ccie-enterprise-bgp-policy](labs/ccie-enterprise-bgp-policy) | CCIE | Enterprise Infrastructure | RR + dynamic neighbors, next-hop-self, MD5, GTSM, allowas-in, local-pref, conditional default, aggregate + unsuppress-map, no-transit, provider communities, no-export, maximum-prefix | 3h | 36 | 9 | 0 | Personal | 9.0 GB |
 | [ccie-enterprise-fabric-qos](labs/ccie-enterprise-fabric-qos) | CCIE | Enterprise | LISP fabric (SD-Access style), IS-IS underlay, VRF-lite handoff, fusion route leaking, MPLS L3VPN, hierarchical QoS, DSCP to EXP | 5h | 42 | 9 | 5 | Personal | 9.6 GB |
+| [ccie-enterprise-mpbgp-vrf-leaking](labs/ccie-enterprise-mpbgp-vrf-leaking) | CCIE | Enterprise | MP-BGP VPNv4, route reflector, RD and RT design, extranet with export maps, import maps, hub-and-spoke VPN, VRF to global leaking | 2.5h | 25 | 5 | 0 | Free | 5.0 GB |
 | [ccie-enterprise-ospf-multiarea](labs/ccie-enterprise-ospf-multiarea) | CCIE | Enterprise Infrastructure | DR control, HMAC-SHA auth, totally NSSA, totally stubby, virtual links, summarization, E1 redistribution, type-3 filtering | 3h | 30 | 8 | 0 | Personal | 8.0 GB |
 <!-- catalog:end -->
 

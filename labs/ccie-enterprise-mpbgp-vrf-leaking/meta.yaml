@@ -1,0 +1,4 @@
+level: CCIE
+track: Enterprise
+time: 2.5h
+topics: [MP-BGP VPNv4, route reflector, RD and RT design, extranet with export maps, import maps, hub-and-spoke VPN, VRF to global leaking]
