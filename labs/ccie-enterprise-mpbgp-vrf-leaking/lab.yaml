@@ -71,6 +71,7 @@ lab:
     - PE1 peers with CE1 using eBGP in VRF CUST-A. CE1's configuration is final.
     - All CUST-A sites reach each other, including CE1's 172.16.99.0/24. All CUST-B sites reach each other.
     - CUST-A and CUST-B can't reach each other.
+    - Use the route targets given in the VRF table.
 
     ## Section 3: Extranet shared services
 

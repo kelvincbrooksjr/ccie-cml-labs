@@ -64,6 +64,10 @@ tasks:
          expect: [{not_contains: '172.17.'}]}
       - {device: PE2, command: show ip route vrf CUST-B, description: "CUST-B has no CUST-A routes",
          expect: [{not_contains: '172.16.'}]}
+      - {device: PE2, command: show running-config | section vrf definition CUST-A, description: "CUST-A uses the given RT 65000:1",
+         expect: [{regex: 'route-target export 65000:1$'}, {regex: 'route-target import 65000:1$'}]}
+      - {device: PE2, command: show running-config | section vrf definition CUST-B, description: "CUST-B uses the given RT 65000:2",
+         expect: [{regex: 'route-target export 65000:2$'}, {regex: 'route-target import 65000:2$'}]}
 
   - id: "3.1"
     title: DNS extranet
@@ -75,9 +79,9 @@ tasks:
          expect: [{contains: '10.99.1.0'}, {not_contains: '10.99.2.0'}, {not_contains: '172.16.'}]}
       - {device: PE3, command: show ip route vrf CUST-B, description: "CUST-B on PE3 (local import): DNS yes, internal no",
          expect: [{contains: '10.99.1.0'}, {not_contains: '10.99.2.0'}]}
-      - {device: RR, command: show bgp vpnv4 unicast rd 10.0.0.3:99 10.99.1.0/24, description: "DNS carries RT 65000:999",
+      - {device: RR, command: show bgp vpnv4 unicast all 10.99.1.0/24, description: "DNS carries RT 65000:999",
          expect: [{contains: 'RT:65000:999'}]}
-      - {device: RR, command: show bgp vpnv4 unicast rd 10.0.0.3:99 10.99.2.0/24, description: "internal service does not carry 65000:999",
+      - {device: RR, command: show bgp vpnv4 unicast all 10.99.2.0/24, description: "internal service does not carry 65000:999",
          expect: [{contains: 'BGP routing table entry'}, {not_contains: '65000:999'}]}
       - {device: PE1, command: show running-config | section vrf definition, description: "no customer VRF imports 65000:99",
          expect: [{not_regex: 'route-target import 65000:99$'}]}
@@ -108,9 +112,9 @@ tasks:
          expect: [{contains: '10.200.0.0'}, {not_contains: '10.200.1.0'}]}
       - {device: PE3, command: show ip route vrf MGMT, description: "hub learns both spokes",
          expect: [{contains: '10.200.1.0'}, {contains: '10.200.2.0'}]}
-      - {device: RR, command: show bgp vpnv4 unicast rd 10.0.0.3:200 10.200.0.0/24, description: "hub exports 65000:201",
+      - {device: RR, command: show bgp vpnv4 unicast all 10.200.0.0/24, description: "hub exports 65000:201",
          expect: [{contains: 'RT:65000:201'}]}
-      - {device: RR, command: show bgp vpnv4 unicast rd 10.0.0.1:200 10.200.1.0/24, description: "spoke exports 65000:202",
+      - {device: RR, command: show bgp vpnv4 unicast all 10.200.1.0/24, description: "spoke exports 65000:202",
          expect: [{contains: 'RT:65000:202'}]}
       - {device: PE1, command: ping vrf MGMT 10.200.0.1 source Loopback501, description: "spoke PE1 -> hub", expect: *ping_ok}
       - {device: PE2, command: ping vrf MGMT 10.200.0.1 source Loopback501, description: "spoke PE2 -> hub", expect: *ping_ok}
