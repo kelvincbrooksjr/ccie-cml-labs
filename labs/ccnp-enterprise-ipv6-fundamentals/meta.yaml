@@ -1,0 +1,4 @@
+level: CCNP
+track: Enterprise
+time: 2h
+topics: [IPv6 addressing, link-local, EUI-64, SLAAC, stateless DHCPv6, stateful DHCPv6, OSPFv3 address families, 6in4 tunnel, MP-BGP IPv6]

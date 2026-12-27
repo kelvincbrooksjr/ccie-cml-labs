@@ -1,0 +1,120 @@
+# Grading checks for "IPv6 Fundamentals (CCNP Enterprise)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+title: "IPv6 Fundamentals (CCNP Enterprise)"
+pass_mark: 70
+devices: [HOST-A, R2, R3, HOST-B, ISP]
+
+x-anchors:
+  ping_ok: &ping_ok
+    - regex: 'Success rate is (100|80|60) percent'
+  not_routing: &not_routing
+    - not_regex: '^ipv6 unicast-routing'
+
+tasks:
+  - id: "1.1"
+    title: IPv6 routing and addressing
+    points: 2
+    checks:
+      - {device: R2, command: show running-config | include ^ipv6 unicast-routing, description: "R2 routes IPv6", expect: [{contains: 'ipv6 unicast-routing'}]}
+      - {device: R3, command: show running-config | include ^ipv6 unicast-routing, description: "R3 routes IPv6", expect: [{contains: 'ipv6 unicast-routing'}]}
+      - {device: ISP, command: show running-config | include ^ipv6 unicast-routing, description: "ISP routes IPv6", expect: [{contains: 'ipv6 unicast-routing'}]}
+      - {device: HOST-A, command: show running-config | include ^ipv6 unicast-routing, description: "HOST-A does not route", expect: *not_routing}
+      - {device: HOST-B, command: show running-config | include ^ipv6 unicast-routing, description: "HOST-B does not route", expect: *not_routing}
+      - {device: R2, command: show ipv6 interface brief, description: "R2 Lo0, LAN-A and link-local FE80::2",
+         expect: [{contains: '2001:DB8::2'}, {contains: '2001:DB8:A::1'}, {count: {regex: '^\s+FE80::2\s*$', min: 2}}]}
+      - {device: R3, command: show ipv6 interface brief, description: "R3 Lo0, LAN-B and link-local FE80::3",
+         expect: [{contains: '2001:DB8::3'}, {contains: '2001:DB8:B::1'}, {count: {regex: '^\s+FE80::3\s*$', min: 2}}]}
+
+  - id: "1.2"
+    title: EUI-64
+    points: 2
+    checks:
+      - {device: R2, command: show ipv6 interface Ethernet0/0, description: "R2 core address is EUI-64 with link-local FE80::2",
+         expect: [{regex: '2001:DB8:23:\S*, subnet is 2001:DB8:23::/64 \[EUI\]'},
+                  {contains: 'link-local address is FE80::2 '}]}
+      - {device: R3, command: show ipv6 interface Ethernet0/0, description: "R3 core address is EUI-64 with link-local FE80::3",
+         expect: [{regex: '2001:DB8:23:\S*, subnet is 2001:DB8:23::/64 \[EUI\]'},
+                  {contains: 'link-local address is FE80::3 '}]}
+
+  - id: "2.1"
+    title: SLAAC with stateless DHCPv6 on LAN-A
+    points: 3
+    checks:
+      - {device: HOST-A, command: show ipv6 interface Ethernet0/0, description: "HOST-A has a SLAAC address and R2 as default router",
+         expect: [{regex: '2001:DB8:A:0:\S+, subnet is 2001:DB8:A::/64 \[EUI/CAL/PRE\]'}, {contains: 'Default router is FE80::2 on Ethernet0/0'}]}
+      - {device: HOST-A, command: show running-config interface Ethernet0/0, description: "no static address on HOST-A",
+         expect: [{not_regex: 'ipv6 address [0-9A-Fa-f]+:'}]}
+      - {device: HOST-A, command: show ipv6 routers, description: "R2's RAs: O flag set, M flag clear",
+         expect: [{contains: 'AddrFlag=0, OtherFlag=1'}]}
+      - {device: HOST-A, command: show ipv6 dhcp interface, description: "HOST-A got DNS and domain from DHCPv6",
+         expect: [{contains: 'DNS server: 2001:DB8::53'}, {contains: 'Domain name: lab.example'}, {not_contains: 'IA NA'}]}
+      - {device: R2, command: show ipv6 dhcp pool, description: "R2's pool hands out no addresses",
+         expect: [{contains: 'DNS server: 2001:DB8::53'}, {not_contains: 'Address allocation prefix'}]}
+
+  - id: "2.2"
+    title: Stateful DHCPv6 on LAN-B
+    points: 3
+    checks:
+      - {device: HOST-B, command: show ipv6 interface Ethernet0/0, description: "HOST-B has a DHCPv6 /128, no SLAAC address, R3 as default router",
+         expect: [{regex: '2001:DB8:B:0:\S+, subnet is 2001:DB8:B:0:\S+/128'}, {not_contains: '[EUI'},
+                  {contains: 'Default router is FE80::3 on Ethernet0/0'}]}
+      - {device: HOST-B, command: show running-config interface Ethernet0/0, description: "no static address on HOST-B",
+         expect: [{not_regex: 'ipv6 address [0-9A-Fa-f]+:'}]}
+      - {device: HOST-B, command: show ipv6 dhcp interface, description: "HOST-B lease includes DNS and domain",
+         expect: [{contains: 'IA NA'}, {contains: 'DNS server: 2001:DB8::53'}, {contains: 'Domain name: lab.example'}]}
+      - {device: R3, command: show ipv6 dhcp binding, description: "R3 holds the binding",
+         expect: [{regex: 'Address: 2001:DB8:B:'}]}
+      - {device: R3, command: show ipv6 interface Ethernet0/1, description: "M flag set",
+         expect: [{contains: 'Hosts use DHCP to obtain routable addresses.'}]}
+      - {device: R3, command: show ipv6 interface Ethernet0/1 prefix, description: "LAN-B prefix advertised without the A flag",
+         expect: [{regex: '2001:DB8:B::/64 \[L\]'}]}
+
+  - id: "3.1"
+    title: OSPFv3
+    points: 3
+    checks:
+      - {device: R2, command: show ospfv3 neighbor, description: "R2-R3 adjacency FULL with no DR",
+         expect: [{contains: 'router-id 0.0.0.2'}, {regex: '^0\.0\.0\.3\s+\d+\s+FULL/\s+-'}]}
+      - {device: R2, command: show ospfv3 interface brief, description: "R2 runs OSPFv3 AF on Lo0, Et0/0 (P2P) and Et0/1",
+         expect: [{regex: 'Lo0\s+1\s+0\s+ipv6'}, {regex: 'Et0/0\s+1\s+0\s+ipv6\s+\d+\s+P2P'}, {regex: 'Et0/1\s+1\s+0\s+ipv6'}]}
+      - {device: R3, command: show ospfv3 interface brief, description: "R3 runs OSPFv3 AF on Lo0, Et0/0 (P2P), Et0/1, not Tunnel0",
+         expect: [{regex: 'Lo0\s+1\s+0\s+ipv6'}, {regex: 'Et0/0\s+1\s+0\s+ipv6\s+\d+\s+P2P'}, {regex: 'Et0/1\s+1\s+0\s+ipv6'},
+                  {not_contains: 'Tu0'}]}
+      - {device: R2, command: show ospfv3 interface Ethernet0/1, description: "LAN-A is passive", expect: [{contains: 'No Hellos (Passive interface)'}]}
+      - {device: R3, command: show ospfv3 interface Ethernet0/1, description: "LAN-B is passive", expect: [{contains: 'No Hellos (Passive interface)'}]}
+      - {device: R3, command: show ospfv3 neighbor, description: "R3 router ID 0.0.0.3", expect: [{contains: 'router-id 0.0.0.3'}]}
+      - {device: R2, command: show ipv6 route 2001:DB8:B::/64, description: "R2 learns LAN-B from OSPF", expect: [{contains: 'Known via "ospf 1"'}]}
+      - {device: R3, command: show ipv6 route 2001:DB8:A::/64, description: "R3 learns LAN-A from OSPF", expect: [{contains: 'Known via "ospf 1"'}]}
+      - {device: R2, command: show running-config | include ipv6 router ospf|ipv6 ospf, description: "no legacy OSPFv3 config on R2",
+         expect: [{not_regex: '^\s*ipv6 (router )?ospf'}]}
+
+  - id: "3.2"
+    title: 6in4 tunnel
+    points: 3
+    checks:
+      - {device: R3, command: show interfaces Tunnel0, description: "R3 Tunnel0 is a 6in4 tunnel to 100.64.34.2",
+         expect: [{contains: 'Tunnel0 is up, line protocol is up'}, {contains: 'Tunnel protocol/transport IPv6/IP'}, {contains: 'destination 100.64.34.2'}]}
+      - {device: ISP, command: show interfaces Tunnel0, description: "ISP Tunnel0 is a 6in4 tunnel to 100.64.34.1",
+         expect: [{contains: 'Tunnel0 is up, line protocol is up'}, {contains: 'Tunnel protocol/transport IPv6/IP'}, {contains: 'destination 100.64.34.1'}]}
+      - {device: R3, command: ping 3FFF:34::2, description: "tunnel passes IPv6", expect: *ping_ok}
+
+  - id: "3.3"
+    title: eBGP for IPv6
+    points: 4
+    checks:
+      - {device: R3, command: show bgp ipv6 unicast summary, description: "R3-ISP IPv6 session up, 1 prefix received",
+         expect: [{regex: '3FFF:34::2\s+4\s+65100\s+(\d+\s+){5}\S+\s+1\s*$'}]}
+      - {device: R3, command: show bgp ipv4 unicast summary, description: "no IPv4 BGP session on R3", expect: [{not_contains: '100.64.34.2'}, {not_contains: '3FFF:34::2'}]}
+      - {device: ISP, command: show bgp ipv4 unicast summary, description: "no IPv4 BGP session on ISP", expect: [{not_contains: '100.64.34.1'}, {not_contains: '3FFF:34::1'}]}
+      - {device: R3, command: show bgp ipv6 unicast, description: "R3 receives only a default from ISP",
+         expect: [{regex: '::/0\s+3FFF:34::2'}, {not_contains: '3FFF:F00D'}]}
+      - {device: ISP, command: show bgp ipv6 unicast, description: "ISP receives only 2001:db8::/32 from R3",
+         expect: [{regex: '2001:DB8::/32\s+3FFF:34::1'}, {not_regex: '2001:DB8:[0-9A-F]+::/\d+\s+3FFF:34::1'}, {not_regex: '2001:DB8::[23]/128'}]}
+      - {device: R3, command: show running-config | section router ospfv3, description: "default into OSPFv3 is conditional",
+         expect: [{regex: 'default-information originate\s*$'}]}
+      - {device: R2, command: show ipv6 route ::/0, description: "R2 has the OSPF default", expect: [{contains: 'Known via "ospf 1"'}]}
+      - {device: HOST-A, command: ping 3FFF:F00D::1, description: "HOST-A reaches the internet test address", expect: *ping_ok}
+      - {device: HOST-B, command: ping 3FFF:F00D::1, description: "HOST-B reaches the internet test address", expect: *ping_ok}

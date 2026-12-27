@@ -1,0 +1,4 @@
+level: CCIE
+track: Enterprise
+time: 2h
+topics: [VPNv4 route reflector, route-target constraint, OSPF PE-CE, sham link, BGP PE-CE as-override, maximum-prefix, EIGRP PE-CE, redistribution filtering]

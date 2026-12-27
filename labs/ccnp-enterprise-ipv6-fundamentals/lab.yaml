@@ -1,0 +1,523 @@
+lab:
+  title: IPv6 Fundamentals (CCNP Enterprise)
+  version: 0.1.0
+  description: 'CCNP drill: IPv6 addressing, link-local and EUI-64, SLAAC, stateless and stateful DHCPv6, OSPFv3, a 6in4 tunnel and eBGP for IPv6.'
+  notes: |
+    # IPv6 Fundamentals: CCNP Enterprise Practice Lab
+
+    **Time:** 2 hours · **Points:** 20 · **Pass:** 70% · **Devices:** 5 IOL-XE routers · **CML:** 5 licensed nodes (Free 2.11+ or higher)
+
+    ## Scenario
+
+    A small enterprise (AS 65001) is turning on IPv6. R2 and R3 are its routers. HOST-A and HOST-B are IOL routers playing the part of end hosts on two LANs. The ISP (AS 65100) only offers IPv4 on the access circuit, so IPv6 to the internet has to ride a 6in4 tunnel.
+
+    Nothing IPv6 is configured yet. The only things already in place are the hostnames, the IPv4 addresses on the R3–ISP circuit and the ISP's test loopback.
+
+    ## General rules
+
+    These apply to every task. Breaking one fails the task where it happens.
+
+    1. Use exactly the addresses, names and numbers in the tables. Don't change any IPv4 configuration.
+    2. **HOST-A and HOST-B are hosts.** They must never run `ipv6 unicast-routing`, and they must learn their addresses and default router automatically: no static IPv6 addresses and no static routes on them.
+    3. Don't configure static IPv6 routes anywhere, except one route to Null0 on R3 if you choose to use it for Task 3.3.
+    4. Tasks are graded all-or-nothing. Some tasks depend on others, so read the whole lab before you start.
+
+    ## Addressing
+
+    | Device | Interface | IPv6 address | Link-local |
+    |---|---|---|---|
+    | R2 | Loopback0 | 2001:db8::2/128 | – |
+    | R2 | Et0/1 (LAN-A) | 2001:db8:a::1/64 | FE80::2 |
+    | R2 | Et0/0 (core) | EUI-64 from 2001:db8:23::/64 | FE80::2 |
+    | R3 | Loopback0 | 2001:db8::3/128 | – |
+    | R3 | Et0/0 (core) | EUI-64 from 2001:db8:23::/64 | FE80::3 |
+    | R3 | Et0/1 (LAN-B) | 2001:db8:b::1/64 | FE80::3 |
+    | R3 | Tunnel0 | 3fff:34::1/64 | – |
+    | ISP | Tunnel0 | 3fff:34::2/64 | – |
+    | ISP | Loopback0 | 3fff:f00d::1/128 (already configured) | – |
+    | HOST-A | Et0/0 | SLAAC from LAN-A | automatic |
+    | HOST-B | Et0/0 | DHCPv6 from LAN-B | automatic |
+
+    | Device | IPv4 (already configured) | OSPFv3 router ID | BGP AS |
+    |---|---|---|---|
+    | R2 | none | 0.0.0.2 | – |
+    | R3 | Et0/2 100.64.34.1/30 | 0.0.0.3 | 65001 |
+    | ISP | Et0/0 100.64.34.2/30, Lo0 192.0.2.4/32 | – | 65100 |
+
+    DNS server for both LANs: 2001:db8::53. Domain name: lab.example.
+
+    ## Section 1: Addressing
+
+    **Task 1.1: IPv6 routing and addressing (2 pts).**
+    - Enable IPv6 routing on R2, R3 and ISP only.
+    - Configure the static global addresses and the manual link-local addresses from the table on R2 and R3.
+
+    **Task 1.2: EUI-64 (2 pts).** Address both ends of the R2–R3 core link with EUI-64 from 2001:db8:23::/64.
+
+    ## Section 2: Host addressing
+
+    **Task 2.1: SLAAC with stateless DHCPv6 on LAN-A (3 pts).**
+    - HOST-A must build its global address with SLAAC from R2's router advertisements, and learn R2 as its default router.
+    - R2 must tell LAN-A hosts to get other configuration (the DNS server and domain name) from DHCPv6, and must serve it. R2 must not hand out addresses on LAN-A.
+
+    **Task 2.2: Stateful DHCPv6 on LAN-B (3 pts).**
+    - HOST-B must get its global address from a DHCPv6 server on R3, from 2001:db8:b::/64, along with the DNS server and domain name. It must still learn R3 as its default router.
+    - R3's router advertisements must tell hosts to use DHCPv6 for addresses, and must stop hosts from building SLAAC addresses from 2001:db8:b::/64.
+
+    ## Section 3: Routing
+
+    **Task 3.1: OSPFv3 (3 pts).**
+    - Run OSPFv3 process 1 for IPv6 in area 0 on R2 and R3, with the router IDs from the table. Use the address-family configuration style (`router ospfv3`), not the legacy `ipv6 router ospf`.
+    - Advertise both loopbacks, both LANs and the core link. Only the core link may send hellos.
+    - The core link must not elect a DR.
+
+    **Task 3.2: 6in4 tunnel (3 pts).**
+    - Build Tunnel0 between R3 and ISP as a manually configured IPv6-in-IPv4 tunnel, over the 100.64.34.0/30 circuit.
+    - The tunnel must not run OSPFv3.
+
+    **Task 3.3: eBGP for IPv6 (4 pts).**
+    - Peer R3 (AS 65001) with ISP (AS 65100) over the tunnel addresses, IPv6 unicast only. Neither router may run an IPv4 BGP session.
+    - ISP sends R3 a default route only.
+    - R3 advertises only the aggregate 2001:db8::/32 to ISP.
+    - R3 advertises a default route into OSPFv3, but only while it has one itself.
+    - HOST-A and HOST-B must both be able to ping 3fff:f00d::1.
+nodes:
+- id: n0
+  label: HOST-A
+  node_definition: iol-xe
+  x: -400
+  y: 0
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname HOST-A
+      !
+      no ip domain lookup
+      !
+      interface Ethernet0/0
+       description LAN-A
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n1
+  label: R2
+  node_definition: iol-xe
+  x: -180
+  y: 0
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R2
+      !
+      no ip domain lookup
+      !
+      interface Ethernet0/1
+       description LAN-A
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/0
+       description TO-R3
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n2
+  label: R3
+  node_definition: iol-xe
+  x: 60
+  y: 0
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R3
+      !
+      no ip domain lookup
+      !
+      interface Ethernet0/0
+       description TO-R2
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/1
+       description LAN-B
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/2
+       description TO-ISP-IPV4-ONLY
+       ip address 100.64.34.1 255.255.255.252
+       no shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n3
+  label: HOST-B
+  node_definition: iol-xe
+  x: 60
+  y: 200
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname HOST-B
+      !
+      no ip domain lookup
+      !
+      interface Ethernet0/0
+       description LAN-B
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n4
+  label: ISP
+  node_definition: iol-xe
+  x: 320
+  y: 0
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname ISP
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       description INTERNET-TEST-ADDRESS
+       ip address 192.0.2.4 255.255.255.255
+       ipv6 address 3FFF:F00D::1/128
+      !
+      interface Ethernet0/0
+       description TO-R3-IPV4-ONLY
+       ip address 100.64.34.2 255.255.255.252
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+links:
+- id: l0
+  n1: n0
+  i1: i0
+  n2: n1
+  i2: i1
+  label: HOST-A-Ethernet0/0<->R2-Ethernet0/1
+  conditioning: {}
+- id: l1
+  n1: n1
+  i1: i0
+  n2: n2
+  i2: i0
+  label: R2-Ethernet0/0<->R3-Ethernet0/0
+  conditioning: {}
+- id: l2
+  n1: n2
+  i1: i1
+  n2: n3
+  i2: i0
+  label: R3-Ethernet0/1<->HOST-B-Ethernet0/0
+  conditioning: {}
+- id: l3
+  n1: n2
+  i1: i2
+  n2: n4
+  i2: i0
+  label: R3-Ethernet0/2<->ISP-Ethernet0/0
+  conditioning: {}
+annotations:
+- type: rectangle
+  x1: -260
+  y1: -110
+  x2: 420
+  y2: 220
+  rotation: 0
+  border_radius: 12
+  border_color: '#7F7F7FFF'
+  border_style: 4,2
+  color: '#7F7F7F14'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: -250
+  y1: -105
+  text_content: 'Enterprise AS 65001: OSPFv3 area 0'
+  text_font: monospace
+  text_size: 10
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#7F7F7FFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -470
+  y1: -70
+  text_content: |-
+    LAN-A 2001:db8:a::/64
+    SLAAC + stateless DHCPv6
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -130
+  y1: -60
+  text_content: core 2001:db8:23::/64 (EUI-64)
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 120
+  y1: 150
+  text_content: |-
+    LAN-B 2001:db8:b::/64
+    stateful DHCPv6
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 150
+  y1: -90
+  text_content: |-
+    IPv4 only: 100.64.34.0/30
+    6in4 tunnel 3fff:34::/64
+    eBGP to ISP AS 65100
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 280
+  y1: 50
+  text_content: |-
+    ISP Lo0 3fff:f00d::1
+    (internet test address)
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -470
+  y1: 260
+  text_content: 'HOST-A and HOST-B are hosts: they must not route IPv6.'
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -470
+  y1: 280
+  text_content: 'Tasks, rules and scoring: open the Lab Notes tab (or tasks.md).'
+  text_font: monospace
+  text_size: 10
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5

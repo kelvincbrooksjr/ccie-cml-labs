@@ -1,0 +1,105 @@
+# Grading checks for "MPLS L3VPN PE-CE Routing (CCIE Enterprise)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+title: MPLS L3VPN PE-CE Routing (CCIE Enterprise)
+pass_mark: 70
+devices: [P, PE1, PE2, CE1, CE2]
+
+x-anchors:
+  ping_ok: &ping_ok
+    - regex: 'Success rate is (100|80|60) percent'
+
+tasks:
+  - id: "1.1"
+    title: VPNv4 and route-target constraint
+    points: 3
+    checks:
+      - {device: P, command: show bgp vpnv4 unicast all summary, description: "VPNv4 sessions to PE1 and PE2 established",
+         expect: [{regex: '^10\.0\.0\.1\s+4\s+65000\s+(\d+\s+){5}\S+\s+\d+\s*$'}, {regex: '^10\.0\.0\.2\s+4\s+65000\s+(\d+\s+){5}\S+\s+\d+\s*$'}]}
+      - {device: P, command: show bgp rtfilter unicast all summary, description: "RT constraint sessions to PE1 and PE2 established",
+         expect: [{regex: '^10\.0\.0\.1\s+4\s+65000\s+(\d+\s+){5}\S+\s+\d+\s*$'}, {regex: '^10\.0\.0\.2\s+4\s+65000\s+(\d+\s+){5}\S+\s+\d+\s*$'}]}
+      - {device: P, command: show bgp vpnv4 unicast all neighbors 10.0.0.1 | include Route-Reflector, description: "PE1 is an RR client",
+         expect: [{contains: 'Route-Reflector Client'}]}
+      - {device: P, command: show bgp ipv4 unicast summary, description: "no IPv4 unicast session on P",
+         expect: [{not_regex: '^10\.0\.0\.\d+\s+4\s+65000\s+(\d+\s+){5}\S+\s+\d+\s*$'}]}
+      - {device: PE1, command: show running-config | section router bgp, description: "PE1 peers only with P",
+         expect: [{regex: 'neighbor 10\.0\.0\.100 '}, {not_regex: 'neighbor 10\.0\.0\.2 '}]}
+      - {device: P, command: show running-config | include ^vrf definition, description: "P runs no VRFs (rule 3)",
+         expect: [{not_regex: '^vrf definition'}]}
+
+  - id: "1.2"
+    title: VRFs
+    points: 2
+    checks:
+      - {device: P, command: show bgp vpnv4 unicast all, description: "RDs <Lo0>:<VRF ID> for both PEs",
+         expect: [{contains: 'Route Distinguisher: 10.0.0.1:10'}, {contains: 'Route Distinguisher: 10.0.0.1:20'},
+                  {contains: 'Route Distinguisher: 10.0.0.1:30'}, {contains: 'Route Distinguisher: 10.0.0.2:10'},
+                  {contains: 'Route Distinguisher: 10.0.0.2:20'}, {contains: 'Route Distinguisher: 10.0.0.2:30'}]}
+      - {device: PE1, command: show running-config | section vrf definition, description: "PE1 RTs as given",
+         expect: [{regex: 'route-target export 65000:10$'}, {regex: 'route-target import 65000:10$'},
+                  {regex: 'route-target export 65000:20$'}, {regex: 'route-target import 65000:20$'},
+                  {regex: 'route-target export 65000:30$'}, {regex: 'route-target import 65000:30$'}]}
+      - {device: PE2, command: show running-config | section vrf definition, description: "PE2 RTs as given",
+         expect: [{regex: 'route-target export 65000:10$'}, {regex: 'route-target import 65000:10$'},
+                  {regex: 'route-target export 65000:20$'}, {regex: 'route-target import 65000:20$'},
+                  {regex: 'route-target export 65000:30$'}, {regex: 'route-target import 65000:30$'}]}
+
+  - id: "2.1"
+    title: OSPF PE-CE
+    points: 3
+    checks:
+      - {device: PE1, command: show ip ospf neighbor, description: "PE1 adjacent with CE1 in VRF RED",
+         expect: [{regex: '^1\.1\.1\.1\s+\d+\s+FULL'}]}
+      - {device: PE2, command: show ip ospf neighbor, description: "PE2 adjacent with CE2 in VRF RED",
+         expect: [{regex: '^2\.2\.2\.2\s+\d+\s+FULL'}]}
+      - {device: CE1, command: ping vrf RED 172.16.2.1 source Loopback10, description: "RED site 1 -> site 2", expect: *ping_ok}
+      - {device: CE2, command: show ip route vrf RED 172.16.1.0, description: "site 2 learns site 1's LAN",
+         expect: [{contains: 'Routing entry for 172.16.1.0/24'}]}
+
+  - id: "2.2"
+    title: Sham link
+    points: 4
+    checks:
+      - {device: PE1, command: show ip ospf sham-links, description: "sham link to 10.255.0.2 up, FULL, cost 10",
+         expect: [{contains: 'to address 10.255.0.2 is up'}, {contains: 'Adjacency State FULL'}, {contains: 'Cost of using 10 '}]}
+      - {device: CE1, command: show ip route vrf RED 172.16.2.0, description: "CE1: site 2 LAN intra-area via PE1",
+         expect: [{contains: 'type intra area'}, {contains: 'via Ethernet0/0.10'}]}
+      - {device: CE2, command: show ip route vrf RED 172.16.1.0, description: "CE2: site 1 LAN intra-area via PE2",
+         expect: [{contains: 'type intra area'}, {contains: 'via Ethernet0/0.10'}]}
+      - {device: PE1, command: show ip ospf interface brief, description: "Loopback10 doesn't run OSPF",
+         expect: [{not_regex: '^Lo10\s'}]}
+      - {device: PE2, command: show ip ospf interface brief, description: "Loopback10 doesn't run OSPF",
+         expect: [{not_regex: '^Lo10\s'}]}
+
+  - id: "3.1"
+    title: Same AS at both sites
+    points: 3
+    checks:
+      - {device: CE1, command: show ip route vrf BLUE 172.20.2.0, description: "site 1 learns site 2's LAN",
+         expect: [{contains: 'Routing entry for 172.20.2.0/24'}]}
+      - {device: CE1, command: ping vrf BLUE 172.20.2.1 source Loopback20, description: "BLUE site 1 -> site 2", expect: *ping_ok}
+      - {device: CE2, command: ping vrf BLUE 172.20.1.1 source Loopback20, description: "BLUE site 2 -> site 1", expect: *ping_ok}
+      - {device: PE1, command: show bgp vpnv4 unicast vrf BLUE neighbors 100.64.2.2 | include Maximum prefixes, description: "max 10 prefixes, warning only",
+         expect: [{contains: 'Maximum prefixes allowed 10 (warning-only)'}]}
+
+  - id: "4.1"
+    title: EIGRP PE-CE
+    points: 3
+    checks:
+      - {device: CE1, command: show ip route vrf GREEN eigrp, description: "CE1: site 2 LAN is internal EIGRP",
+         expect: [{regex: '^D\s+172\.30\.2\.0/24'}]}
+      - {device: CE2, command: show ip route vrf GREEN eigrp, description: "CE2: site 1 LAN is internal EIGRP",
+         expect: [{regex: '^D\s+172\.30\.1\.0/24'}]}
+      - {device: CE1, command: ping vrf GREEN 172.30.2.1 source Loopback30, description: "GREEN site 1 -> site 2", expect: *ping_ok}
+
+  - id: "4.2"
+    title: Keep PE-CE links out
+    points: 2
+    checks:
+      - {device: CE1, command: show ip route vrf GREEN, description: "CE1 has no site 2 PE-CE link, still has site 2 LAN",
+         expect: [{not_contains: '100.64.23.0'}, {contains: '172.30.2.0'}]}
+      - {device: CE2, command: show ip route vrf GREEN, description: "CE2 has no site 1 PE-CE link, still has site 1 LAN",
+         expect: [{not_contains: '100.64.3.0'}, {contains: '172.30.1.0'}]}
+      - {device: CE2, command: ping vrf GREEN 172.30.1.1 source Loopback30, description: "GREEN site 2 -> site 1", expect: *ping_ok}

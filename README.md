@@ -7,13 +7,16 @@ CCNP/CCIE-style practice labs for [Cisco Modeling Labs](https://www.cisco.com/go
 <!-- catalog:start -->
 | Lab | Level | Track | Topics | Time | Points | Network nodes | Host nodes | Min. CML edition | RAM (alloc.) |
 |---|---|---|---|---|---|---|---|---|---|
-| [ccnp-enterprise-dmvpn-bgp](labs/ccnp-enterprise-dmvpn-bgp) | CCNP | Enterprise | iBGP over DMVPN, dynamic neighbors, route reflector, aggregate summary-only, Phase 3, BGP timers | 90m | 20 | 5 | 3 | Free (2.11+) | 5.4 GB |
-| [ccnp-enterprise-dmvpn-eigrp](labs/ccnp-enterprise-dmvpn-eigrp) | CCNP | Enterprise | DMVPN, NHRP, IPsec transport, EIGRP over DMVPN, EIGRP stub, hub summary, Phase 3 | 2h | 21 | 5 | 3 | Free (2.11+) | 5.4 GB |
-| [ccnp-enterprise-gre-ipsec](labs/ccnp-enterprise-gre-ipsec) | CCNP | Enterprise | IKEv2, GRE over IPsec, IPsec profile, OSPF over GRE, MTU/MSS | 90m | 20 | 4 | 2 | Free (2.11+) | 4.2 GB |
-| [ccie-enterprise-bgp-policy](labs/ccie-enterprise-bgp-policy) | CCIE | Enterprise Infrastructure | RR + dynamic neighbors, next-hop-self, MD5, GTSM, allowas-in, local-pref, conditional default, aggregate + unsuppress-map, no-transit, provider communities, no-export, maximum-prefix | 3h | 36 | 9 | 0 | Personal | 9.0 GB |
-| [ccie-enterprise-fabric-qos](labs/ccie-enterprise-fabric-qos) | CCIE | Enterprise | LISP fabric (SD-Access style), IS-IS underlay, VRF-lite handoff, fusion route leaking, MPLS L3VPN, hierarchical QoS, DSCP to EXP | 5h | 42 | 9 | 5 | Personal | 9.6 GB |
-| [ccie-enterprise-mpbgp-vrf-leaking](labs/ccie-enterprise-mpbgp-vrf-leaking) | CCIE | Enterprise | MP-BGP VPNv4, route reflector, RD and RT design, extranet with export maps, import maps, hub-and-spoke VPN, VRF to global leaking | 2.5h | 25 | 5 | 0 | Free | 5.0 GB |
-| [ccie-enterprise-ospf-multiarea](labs/ccie-enterprise-ospf-multiarea) | CCIE | Enterprise Infrastructure | DR control, HMAC-SHA auth, totally NSSA, totally stubby, virtual links, summarization, E1 redistribution, type-3 filtering | 3h | 30 | 8 | 0 | Personal | 8.0 GB |
+| [ccnp-enterprise-dmvpn-bgp](labs/ccnp-enterprise-dmvpn-bgp) ([tasks](labs/ccnp-enterprise-dmvpn-bgp/tasks.md)) | CCNP | Enterprise | iBGP over DMVPN, dynamic neighbors, route reflector, aggregate summary-only, Phase 3, BGP timers | 90m | 20 | 5 | 3 | Free (2.11+) | 5.4 GB |
+| [ccnp-enterprise-dmvpn-eigrp](labs/ccnp-enterprise-dmvpn-eigrp) ([tasks](labs/ccnp-enterprise-dmvpn-eigrp/tasks.md)) | CCNP | Enterprise | DMVPN, NHRP, IPsec transport, EIGRP over DMVPN, EIGRP stub, hub summary, Phase 3 | 2h | 21 | 5 | 3 | Free (2.11+) | 5.4 GB |
+| [ccnp-enterprise-gre-ipsec](labs/ccnp-enterprise-gre-ipsec) ([tasks](labs/ccnp-enterprise-gre-ipsec/tasks.md)) | CCNP | Enterprise | IKEv2, GRE over IPsec, IPsec profile, OSPF over GRE, MTU/MSS | 90m | 20 | 4 | 2 | Free (2.11+) | 4.2 GB |
+| [ccnp-enterprise-ipv6-fundamentals](labs/ccnp-enterprise-ipv6-fundamentals) ([tasks](labs/ccnp-enterprise-ipv6-fundamentals/tasks.md)) | CCNP | Enterprise | IPv6 addressing, link-local, EUI-64, SLAAC, stateless DHCPv6, stateful DHCPv6, OSPFv3 address families, 6in4 tunnel, MP-BGP IPv6 | 2h | 20 | 5 | 0 | Free | 5.0 GB |
+| [ccie-enterprise-bgp-policy](labs/ccie-enterprise-bgp-policy) ([tasks](labs/ccie-enterprise-bgp-policy/tasks.md)) | CCIE | Enterprise Infrastructure | RR + dynamic neighbors, next-hop-self, MD5, GTSM, allowas-in, local-pref, conditional default, aggregate + unsuppress-map, no-transit, provider communities, no-export, maximum-prefix | 3h | 36 | 9 | 0 | Personal | 9.0 GB |
+| [ccie-enterprise-fabric-qos](labs/ccie-enterprise-fabric-qos) ([tasks](labs/ccie-enterprise-fabric-qos/tasks.md)) | CCIE | Enterprise | LISP fabric (SD-Access style), IS-IS underlay, VRF-lite handoff, fusion route leaking, MPLS L3VPN, hierarchical QoS, DSCP to EXP | 5h | 42 | 9 | 5 | Personal | 9.6 GB |
+| [ccie-enterprise-mpbgp-vrf-leaking](labs/ccie-enterprise-mpbgp-vrf-leaking) ([tasks](labs/ccie-enterprise-mpbgp-vrf-leaking/tasks.md)) | CCIE | Enterprise | MP-BGP VPNv4, route reflector, RD and RT design, extranet with export maps, import maps, hub-and-spoke VPN, VRF to global leaking | 2.5h | 25 | 5 | 0 | Free | 5.0 GB |
+| [ccie-enterprise-mpls-l3vpn](labs/ccie-enterprise-mpls-l3vpn) ([tasks](labs/ccie-enterprise-mpls-l3vpn/tasks.md)) | CCIE | Enterprise | VPNv4 route reflector, route-target constraint, OSPF PE-CE, sham link, BGP PE-CE as-override, maximum-prefix, EIGRP PE-CE, redistribution filtering | 2h | 20 | 5 | 0 | Free | 5.0 GB |
+| [ccie-enterprise-multicast](labs/ccie-enterprise-multicast) ([tasks](labs/ccie-enterprise-multicast/tasks.md)) | CCIE | Enterprise | PIM sparse mode, RPF and static mroutes, BSR, anycast RP, MSDP, SSM, IGMPv3, bidirectional PIM | 2.5h | 22 | 5 | 0 | Free | 5.0 GB |
+| [ccie-enterprise-ospf-multiarea](labs/ccie-enterprise-ospf-multiarea) ([tasks](labs/ccie-enterprise-ospf-multiarea/tasks.md)) | CCIE | Enterprise Infrastructure | DR control, HMAC-SHA auth, totally NSSA, totally stubby, virtual links, summarization, E1 redistribution, type-3 filtering | 3h | 30 | 8 | 0 | Personal | 8.0 GB |
 <!-- catalog:end -->
 
 Lab folders are named `<cert>-<track>-<topic>` (for example `ccnp-enterprise-dmvpn-eigrp`), and the table is sorted CCNA → CCNP → CCIE. Pick by level and by the **Min. CML edition** you have. The table is generated by `cmlab catalog` from each lab's `lab.yaml`, `grading.yaml` and `meta.yaml`, and CI fails if it's out of date.
@@ -47,11 +50,14 @@ cmlab load labs/ccie-enterprise-bgp-policy --start --make-room   # import; if no
 ```
 labs/<name>/
   lab.yaml        # the shareable lab: CML topology, initial configs, diagram annotations, task sheet (in Lab Notes)
+  tasks.md        # the task sheet as a readable file: scenario, rules, addressing and every task (generated from lab.yaml)
   meta.yaml       # catalog info: level (CCNA/CCNP/CCIE), track, time, topics
   grading.yaml    # answer key: checks per task (show commands and expected output)
   solution/*.cfg  # reference configs per router, merged on top of the initial configs
   guide.md        # command selection guide: which command, in which mode, for each requirement
 ```
+
+To preview a lab before you import it, open its `tasks.md` (also linked from the table above). It's the same task sheet that appears in CML's **Notes** tab.
 
 `lab.yaml` is a standard CML topology file. You can import it with **Import Lab** in the CML web UI, no tooling needed. The tasks appear in the lab's **Notes** tab. The diagram annotations show areas and addressing.
 
@@ -107,6 +113,6 @@ The MCP server runs `cmlab mcp`, so it uses the same credentials as the CLI. It 
    cmlab load labs/<name> --start --wait --title "<name> [blank]"
    cmlab grade labs/<name> --lab "<name> [blank]"        # should be ~0%
    ```
-6. Add `meta.yaml` (level, time, topics) and run `cmlab catalog`. Keep labs within 20 licensed nodes (Personal) where the topic allows; if a lab needs more, the catalog marks the edition automatically.
+6. Add `meta.yaml` (level, time, topics) and run `cmlab catalog`. It also writes the lab's `tasks.md` from the Lab Notes; never edit `tasks.md` by hand. Keep labs within 20 licensed nodes (Personal) where the topic allows; if a lab needs more, the catalog marks the edition automatically.
 7. Wait for the control plane to converge before grading (BGP labs: about 3 minutes after boot), or checks fail on timing.
 8. `cmlab check labs/<name>` before you commit. CI runs the same check, and fails if anything under `attempts/` or a progress file is committed.

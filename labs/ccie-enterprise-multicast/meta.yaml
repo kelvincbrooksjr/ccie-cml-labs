@@ -1,0 +1,4 @@
+level: CCIE
+track: Enterprise
+time: 2.5h
+topics: [PIM sparse mode, RPF and static mroutes, BSR, anycast RP, MSDP, SSM, IGMPv3, bidirectional PIM]

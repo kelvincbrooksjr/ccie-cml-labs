@@ -1,0 +1,775 @@
+lab:
+  title: MPLS L3VPN PE-CE Routing (CCIE Enterprise)
+  version: 0.1.0
+  description: 'CCIE EI drill: VPNv4 with route-target constraint, OSPF PE-CE with a sham link over a backdoor, BGP PE-CE with as-override, EIGRP PE-CE, and PE-CE link filtering.'
+  notes: |
+    # MPLS L3VPN PE-CE Routing: CCIE EI Practice Lab
+
+    **Time:** 2 hours · **Points:** 20 · **Pass:** 70% · **Devices:** 5 IOL-XE routers · **CML:** 5 licensed nodes (Free 2.11+ or higher)
+
+    ## Scenario
+
+    A service provider (AS 65000: PE1, P, PE2) sells MPLS L3VPN to three customers. Each customer has two sites, and each customer runs a different routing protocol with the provider:
+
+    - **RED** runs OSPF. Its two sites also have a slow backdoor link between them, which must stay a backup.
+    - **BLUE** runs eBGP. Both sites use the same AS, 65010.
+    - **GREEN** runs EIGRP AS 100.
+
+    CE1 (site 1) and CE2 (site 2) each serve all three customers using VRF-lite, one VRF per customer, over dot1q subinterfaces to their PE. Each customer's LAN is a loopback on the CE.
+
+    ## General rules
+
+    These apply to every task. Breaking one fails the task where it happens.
+
+    1. All IP addressing, VRF names and interface VRF membership are already configured. Don't change them.
+    2. **CE1 and CE2 are customer routers.** Their configuration is final. Don't configure them. You may run show and ping commands on them.
+    3. **P** is the only route reflector. It runs no VRFs.
+    4. Don't configure static routes anywhere, and don't change the core OSPF (process 1) or LDP configuration.
+    5. Tasks are graded all-or-nothing. Some tasks depend on others, so read the whole lab before you start.
+
+    ## Addressing
+
+    | Device | Interface | Address | VRF |
+    |---|---|---|---|
+    | PE1 / PE2 / P | Loopback0 | 10.0.0.1 / .2 / .100 /32 | global |
+    | Core | PEn–P | 10.1.n.0/24 (PE .n, P .100) | global |
+    | PE1 / PE2 | Loopback10 | 10.255.0.1 / 10.255.0.2 /32 | RED |
+    | PE1–CE1 | Et0/1.10 / .20 / .30 | 100.64.1.0/30, 100.64.2.0/30, 100.64.3.0/30 (PE .1, CE .2) | RED / BLUE / GREEN |
+    | PE2–CE2 | Et0/1.10 / .20 / .30 | 100.64.21.0/30, 100.64.22.0/30, 100.64.23.0/30 (PE .1, CE .2) | RED / BLUE / GREEN |
+    | CE1 / CE2 | Loopback10 | 172.16.1.0/24 / 172.16.2.0/24 | RED |
+    | CE1 / CE2 | Loopback20 | 172.20.1.0/24 / 172.20.2.0/24 | BLUE |
+    | CE1 / CE2 | Loopback30 | 172.30.1.0/24 / 172.30.2.0/24 | GREEN |
+    | CE1–CE2 | Et0/1 | 10.99.0.0/30 (RED backdoor, OSPF cost 100) | RED |
+
+    | VRF | VRF ID (for RDs) | Route target | PE-CE protocol |
+    |---|---|---|---|
+    | RED | 10 | 65000:10 | OSPF, area 0 |
+    | BLUE | 20 | 65000:20 | eBGP, customer AS 65010 |
+    | GREEN | 30 | 65000:30 | EIGRP AS 100 |
+
+    ## Section 1: MPLS VPN core
+
+    **Task 1.1: VPNv4 and route-target constraint (3 pts).**
+    - PE1 and PE2 each peer only with P, using Loopback0 addresses, in AS 65000. P reflects VPNv4 routes.
+    - No IPv4 unicast session may come up between any two core routers.
+    - P must only send each PE the VPNv4 routes that PE imports. Use **route-target constraint** (RFC 4684) on every core session.
+
+    **Task 1.2: VRFs (2 pts).** Configure every VRF on both PEs with RD `<PE Loopback0>:<VRF ID>` and the route target from the VRF table, imported and exported.
+
+    ## Section 2: RED (OSPF)
+
+    **Task 2.1: OSPF PE-CE (3 pts).**
+    - Run OSPF in VRF RED between each PE and its CE, in area 0.
+    - Both RED sites must learn each other's LAN.
+
+    **Task 2.2: Sham link (4 pts).**
+    - While the MPLS path is up, RED traffic between the sites must use it, not the backdoor. Each CE must see the other site's LAN as an **intra-area** route via its PE.
+    - Build the path with a sham link between the PEs' Loopback10 addresses, cost 10.
+    - Loopback10 must not run OSPF.
+
+    ## Section 3: BLUE (BGP)
+
+    **Task 3.1: Same AS at both sites (3 pts).**
+    - Peer each PE with its CE using eBGP. The CEs' configuration is final.
+    - BLUE site 1 and site 2 must learn each other's LAN and be able to ping between the LAN loopbacks.
+    - PE1 must log a warning, and keep the session up, if CE1 ever sends more than 10 prefixes.
+
+    ## Section 4: GREEN (EIGRP)
+
+    **Task 4.1: EIGRP PE-CE (3 pts).**
+    - Run EIGRP AS 100 in VRF GREEN between each PE and its CE.
+    - Each CE must see the other site's LAN as an **internal** EIGRP route (`D`, not `D EX`).
+
+    **Task 4.2: Keep PE-CE links out (2 pts).** Neither GREEN site may learn the other site's PE-CE link subnet. Both LANs must still be reachable.
+nodes:
+- id: n0
+  label: P
+  node_definition: iol-xe
+  x: 0
+  y: -160
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname P
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.0.0.100 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/0
+       description TO-PE1
+       ip address 10.1.1.100 255.255.255.0
+       ip ospf 1 area 0
+       mpls ip
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-PE2
+       ip address 10.1.2.100 255.255.255.0
+       ip ospf 1 area 0
+       mpls ip
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.0.0.100
+       passive-interface Loopback0
+      !
+      mpls ldp router-id Loopback0 force
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n1
+  label: PE1
+  node_definition: iol-xe
+  x: -260
+  y: -160
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname PE1
+      !
+      no ip domain lookup
+      !
+      vrf definition RED
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition BLUE
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition GREEN
+       address-family ipv4
+       exit-address-family
+      !
+      interface Loopback0
+       ip address 10.0.0.1 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Loopback10
+       description SHAM-LINK-ENDPOINT
+       vrf forwarding RED
+       ip address 10.255.0.1 255.255.255.255
+      !
+      interface Ethernet0/0
+       description TO-P
+       ip address 10.1.1.1 255.255.255.0
+       ip ospf 1 area 0
+       mpls ip
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-CE1-TRUNK
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/1.10
+       description RED-PE-CE
+       encapsulation dot1Q 10
+       vrf forwarding RED
+       ip address 100.64.1.1 255.255.255.252
+      !
+      interface Ethernet0/1.20
+       description BLUE-PE-CE
+       encapsulation dot1Q 20
+       vrf forwarding BLUE
+       ip address 100.64.2.1 255.255.255.252
+      !
+      interface Ethernet0/1.30
+       description GREEN-PE-CE
+       encapsulation dot1Q 30
+       vrf forwarding GREEN
+       ip address 100.64.3.1 255.255.255.252
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.0.0.1
+       passive-interface Loopback0
+      !
+      mpls ldp router-id Loopback0 force
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n2
+  label: PE2
+  node_definition: iol-xe
+  x: 260
+  y: -160
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname PE2
+      !
+      no ip domain lookup
+      !
+      vrf definition RED
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition BLUE
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition GREEN
+       address-family ipv4
+       exit-address-family
+      !
+      interface Loopback0
+       ip address 10.0.0.2 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Loopback10
+       description SHAM-LINK-ENDPOINT
+       vrf forwarding RED
+       ip address 10.255.0.2 255.255.255.255
+      !
+      interface Ethernet0/0
+       description TO-P
+       ip address 10.1.2.2 255.255.255.0
+       ip ospf 1 area 0
+       mpls ip
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-CE2-TRUNK
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/1.10
+       description RED-PE-CE
+       encapsulation dot1Q 10
+       vrf forwarding RED
+       ip address 100.64.21.1 255.255.255.252
+      !
+      interface Ethernet0/1.20
+       description BLUE-PE-CE
+       encapsulation dot1Q 20
+       vrf forwarding BLUE
+       ip address 100.64.22.1 255.255.255.252
+      !
+      interface Ethernet0/1.30
+       description GREEN-PE-CE
+       encapsulation dot1Q 30
+       vrf forwarding GREEN
+       ip address 100.64.23.1 255.255.255.252
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.0.0.2
+       passive-interface Loopback0
+      !
+      mpls ldp router-id Loopback0 force
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n3
+  label: CE1
+  node_definition: iol-xe
+  x: -260
+  y: 120
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname CE1
+      !
+      no ip domain lookup
+      !
+      vrf definition RED
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition BLUE
+       rd 65010:1
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition GREEN
+       address-family ipv4
+       exit-address-family
+      !
+      interface Loopback10
+       description RED-LAN
+       vrf forwarding RED
+       ip address 172.16.1.1 255.255.255.0
+       ip ospf network point-to-point
+      !
+      interface Loopback20
+       description BLUE-LAN
+       vrf forwarding BLUE
+       ip address 172.20.1.1 255.255.255.0
+      !
+      interface Loopback30
+       description GREEN-LAN
+       vrf forwarding GREEN
+       ip address 172.30.1.1 255.255.255.0
+      !
+      interface Ethernet0/0
+       description TO-PE1-TRUNK
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/0.10
+       description RED-CE-PE
+       encapsulation dot1Q 10
+       vrf forwarding RED
+       ip address 100.64.1.2 255.255.255.252
+      !
+      interface Ethernet0/0.20
+       description BLUE-CE-PE
+       encapsulation dot1Q 20
+       vrf forwarding BLUE
+       ip address 100.64.2.2 255.255.255.252
+      !
+      interface Ethernet0/0.30
+       description GREEN-CE-PE
+       encapsulation dot1Q 30
+       vrf forwarding GREEN
+       ip address 100.64.3.2 255.255.255.252
+      !
+      interface Ethernet0/1
+       description RED-BACKDOOR
+       vrf forwarding RED
+       ip address 10.99.0.1 255.255.255.252
+       ip ospf cost 100
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 10 vrf RED
+       router-id 1.1.1.1
+       capability vrf-lite
+       network 172.16.1.0 0.0.0.255 area 0
+       network 100.64.1.0 0.0.0.3 area 0
+       network 10.99.0.0 0.0.0.3 area 0
+      !
+      router eigrp CE
+       address-family ipv4 unicast vrf GREEN autonomous-system 100
+        network 172.30.1.0 0.0.0.255
+        network 100.64.3.0 0.0.0.3
+       exit-address-family
+      !
+      router bgp 65010
+       bgp router-id 1.1.1.1
+       bgp log-neighbor-changes
+       !
+       address-family ipv4 vrf BLUE
+        network 172.20.1.0 mask 255.255.255.0
+        neighbor 100.64.2.1 remote-as 65000
+        neighbor 100.64.2.1 activate
+       exit-address-family
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n4
+  label: CE2
+  node_definition: iol-xe
+  x: 260
+  y: 120
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname CE2
+      !
+      no ip domain lookup
+      !
+      vrf definition RED
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition BLUE
+       rd 65010:2
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition GREEN
+       address-family ipv4
+       exit-address-family
+      !
+      interface Loopback10
+       description RED-LAN
+       vrf forwarding RED
+       ip address 172.16.2.1 255.255.255.0
+       ip ospf network point-to-point
+      !
+      interface Loopback20
+       description BLUE-LAN
+       vrf forwarding BLUE
+       ip address 172.20.2.1 255.255.255.0
+      !
+      interface Loopback30
+       description GREEN-LAN
+       vrf forwarding GREEN
+       ip address 172.30.2.1 255.255.255.0
+      !
+      interface Ethernet0/0
+       description TO-PE2-TRUNK
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/0.10
+       description RED-CE-PE
+       encapsulation dot1Q 10
+       vrf forwarding RED
+       ip address 100.64.21.2 255.255.255.252
+      !
+      interface Ethernet0/0.20
+       description BLUE-CE-PE
+       encapsulation dot1Q 20
+       vrf forwarding BLUE
+       ip address 100.64.22.2 255.255.255.252
+      !
+      interface Ethernet0/0.30
+       description GREEN-CE-PE
+       encapsulation dot1Q 30
+       vrf forwarding GREEN
+       ip address 100.64.23.2 255.255.255.252
+      !
+      interface Ethernet0/1
+       description RED-BACKDOOR
+       vrf forwarding RED
+       ip address 10.99.0.2 255.255.255.252
+       ip ospf cost 100
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 10 vrf RED
+       router-id 2.2.2.2
+       capability vrf-lite
+       network 172.16.2.0 0.0.0.255 area 0
+       network 100.64.21.0 0.0.0.3 area 0
+       network 10.99.0.0 0.0.0.3 area 0
+      !
+      router eigrp CE
+       address-family ipv4 unicast vrf GREEN autonomous-system 100
+        network 172.30.2.0 0.0.0.255
+        network 100.64.23.0 0.0.0.3
+       exit-address-family
+      !
+      router bgp 65010
+       bgp router-id 2.2.2.2
+       bgp log-neighbor-changes
+       !
+       address-family ipv4 vrf BLUE
+        network 172.20.2.0 mask 255.255.255.0
+        neighbor 100.64.22.1 remote-as 65000
+        neighbor 100.64.22.1 activate
+       exit-address-family
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+links:
+- id: l0
+  n1: n1
+  i1: i0
+  n2: n0
+  i2: i0
+  label: PE1-Ethernet0/0<->P-Ethernet0/0
+  conditioning: {}
+- id: l1
+  n1: n2
+  i1: i0
+  n2: n0
+  i2: i1
+  label: PE2-Ethernet0/0<->P-Ethernet0/1
+  conditioning: {}
+- id: l2
+  n1: n1
+  i1: i1
+  n2: n3
+  i2: i0
+  label: PE1-Ethernet0/1<->CE1-Ethernet0/0
+  conditioning: {}
+- id: l3
+  n1: n2
+  i1: i1
+  n2: n4
+  i2: i0
+  label: PE2-Ethernet0/1<->CE2-Ethernet0/0
+  conditioning: {}
+- id: l4
+  n1: n3
+  i1: i1
+  n2: n4
+  i2: i1
+  label: CE1-Ethernet0/1<->CE2-Ethernet0/1
+  conditioning: {}
+annotations:
+- type: rectangle
+  x1: -360
+  y1: -260
+  x2: 720
+  y2: 180
+  rotation: 0
+  border_radius: 12
+  border_color: '#7F7F7FFF'
+  border_style: 4,2
+  color: '#7F7F7F14'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: -350
+  y1: -255
+  text_content: 'SP AS 65000: OSPF 1 + LDP pre-configured.  P = route reflector'
+  text_font: monospace
+  text_size: 11
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#7F7F7FFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -350
+  y1: -235
+  text_content: 'Lo0: PE1 10.0.0.1  PE2 10.0.0.2  P 10.0.0.100   core PEn-P 10.1.n.0/24'
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -350
+  y1: -110
+  text_content: 'Sham-link endpoints (VRF RED): PE1 Lo10 10.255.0.1/32  PE2 Lo10 10.255.0.2/32'
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -360
+  y1: 0
+  text_content: |-
+    PE-CE trunks (dot1q):  .10 RED  .20 BLUE  .30 GREEN
+    site 1: 100.64.1/2/3.0/30   site 2: 100.64.21/22/23.0/30  (PE .1, CE .2)
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -360
+  y1: 200
+  text_content: 'CE LANs (Loopbacks):  RED 172.16.n.0/24 (OSPF)   BLUE 172.20.n.0/24 (BGP AS 65010)   GREEN 172.30.n.0/24 (EIGRP 100)'
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -80
+  y1: 150
+  text_content: |-
+    RED backdoor
+    10.99.0.0/30
+    cost 100
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -360
+  y1: 240
+  text_content: 'CE1 and CE2 are customer routers (VRF-lite, one VRF per customer): don''t configure them.'
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -360
+  y1: 260
+  text_content: 'Tasks, rules and scoring: open the Lab Notes tab (or tasks.md).'
+  text_font: monospace
+  text_size: 10
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5

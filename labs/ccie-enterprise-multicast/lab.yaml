@@ -1,0 +1,594 @@
+lab:
+  title: 'IPv4 Multicast: PIM, RP Design, SSM, Bidir (CCIE Enterprise)'
+  version: 0.1.0
+  description: 'CCIE EI drill: PIM sparse mode, an RPF failure fixed with a static mroute, BSR, anycast RP with MSDP, SSM with IGMPv3 and bidirectional PIM.'
+  notes: |
+    # IPv4 Multicast: CCIE EI Practice Lab
+
+    **Time:** 2.5 hours · **Points:** 22 · **Pass:** 70% · **Devices:** 5 IOL-XE routers · **CML:** 5 licensed nodes (Free 2.11+ or higher)
+
+    ## Scenario
+
+    An enterprise is rolling out multicast for market-data feeds (ASM), a video service (SSM) and a many-to-many collaboration app (bidir). The source LAN hangs off R1 and the receiver LAN off R5. Unicast routing (OSPF area 0) is already working, and the link costs are deliberate: don't change them.
+
+    The R3–R4 link is a unicast-only circuit. PIM must never run on it.
+
+    ## General rules
+
+    These apply to every task. Breaking one fails the task where it happens.
+
+    1. IP addressing, OSPF and the IGMP joins on R5 Loopback1 are already configured. Don't change them, except to advertise new loopbacks into OSPF area 0.
+    2. Don't change any OSPF cost, and don't add static unicast routes.
+    3. Use PIM **sparse mode** only. No dense mode and no sparse-dense mode.
+    4. The R3–R4 link must never run PIM.
+    5. Tasks are graded all-or-nothing. Some tasks depend on others, so read the whole lab before you start.
+
+    ## Addressing
+
+    | Device | Interface | Address |
+    |---|---|---|
+    | R*n* | Loopback0 | 10.255.0.*n*/32 |
+    | R1 | Loopback1 | 10.1.1.1/24 (source LAN; send test traffic from it) |
+    | R5 | Loopback1 | 10.5.5.5/24 (receiver LAN) |
+    | R*x*–R*y* | Ethernet | 10.0.*xy*.0/24, host part = router number |
+
+    | Link | Interfaces | OSPF cost |
+    |---|---|---|
+    | R1–R2 | Et0/0 – Et0/0 | 20 |
+    | R1–R3 | Et0/1 – Et0/0 | 10 |
+    | R2–R4 | Et0/1 – Et0/0 | 100 |
+    | R3–R4 | Et0/1 – Et0/1 | 10 (unicast only) |
+    | R4–R5 | Et0/2 – Et0/0 | 10 |
+
+    | Group range | Service | RP design |
+    |---|---|---|
+    | 239.1.0.0/16 | Market data A | BSR, RP R2 |
+    | 239.2.0.0/16 | Market data B | BSR, RP R3 |
+    | 239.10.0.0/16 | Video ingest | Anycast RP 10.255.255.1 |
+    | 239.100.0.0/16 | Collaboration | Bidirectional, RP R2 |
+    | 232.0.0.0/8 | Video distribution | SSM |
+
+    Test traffic: from R1, `ping <group> source Loopback1 repeat 5`. R5 answers for every group it has joined.
+
+    ## Section 1: PIM and RPF
+
+    **Task 1.1: PIM sparse mode (2 pts).**
+    - Enable multicast routing on all five routers.
+    - Run PIM sparse mode on every router-to-router link except R3–R4, on every Loopback0, on R1 Loopback1 and on R5 Loopback1.
+
+    **Task 1.2: RPF over the PIM path (4 pts).**
+    - Because of the OSPF costs, R4 reaches every 10.0.0.0/8 address through R3, over the link that doesn't run PIM. Unicast routing must stay that way.
+    - Make R4 use the R2–R4 link for all multicast RPF checks: toward sources, RPs and the BSR.
+    - Use exactly one static multicast route, on R4 only. Don't change OSPF.
+
+    ## Section 2: RP design for ASM
+
+    **Task 2.1: BSR (4 pts).**
+    - R2 and R3 are candidate BSRs, using Loopback0. R2 must win the election **because of its priority**, not its address.
+    - R2 is the candidate RP for 239.1.0.0/16 only, and R3 for 239.2.0.0/16 only, both using Loopback0.
+    - Every router must learn these mappings from the BSR. No static RP for these ranges.
+    - R5 must receive traffic for 239.1.1.1 and 239.2.2.2 from R1.
+
+    **Task 2.2: Anycast RP (5 pts).**
+    - 239.10.0.0/16 uses anycast RP address 10.255.255.1/32, configured on Loopback1 of both R2 and R3 and advertised into OSPF.
+    - Map 239.10.0.0/16, and only that range, to 10.255.255.1 statically on all five routers.
+    - R2 and R3 exchange source information with MSDP, peering between their Loopback0 addresses. Each must identify itself in SA messages by its Loopback0 address, not the anycast address.
+    - The BSR must not advertise any mapping for 239.10.0.0/16.
+    - R5 must receive traffic for 239.10.10.10 from R1.
+
+    ## Section 3: SSM and bidir
+
+    **Task 3.1: SSM (3 pts).**
+    - Enable the default SSM range, 232.0.0.0/8, on all five routers.
+    - R5 Loopback1 must join source 10.1.1.1 for group 232.1.1.1. Configure only what's needed for that join.
+    - No router may hold shared-tree (\*,G) state for 232.1.1.1.
+
+    **Task 3.2: Bidirectional PIM (4 pts).**
+    - 239.100.0.0/16 is bidirectional, with R2 Loopback0 as the RP. Map it statically on all five routers.
+    - No router may build source trees, or hold (S,G) state, for this range.
+    - R5 must receive traffic for 239.100.1.1 from R1.
+nodes:
+- id: n0
+  label: R1
+  node_definition: iol-xe
+  x: 0
+  y: -200
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R1
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.1 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Loopback1
+       description SOURCE-LAN
+       ip address 10.1.1.1 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/0
+       description TO-R2
+       ip address 10.0.12.1 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       ip ospf cost 20
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-R3
+       ip address 10.0.13.1 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.1
+       passive-interface Loopback0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n1
+  label: R2
+  node_definition: iol-xe
+  x: -220
+  y: -40
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R2
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.2 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/0
+       description TO-R1
+       ip address 10.0.12.2 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       ip ospf cost 20
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-R4
+       ip address 10.0.24.2 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       ip ospf cost 100
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.2
+       passive-interface Loopback0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n2
+  label: R3
+  node_definition: iol-xe
+  x: 220
+  y: -40
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R3
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.3 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/0
+       description TO-R1
+       ip address 10.0.13.3 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-R4
+       ip address 10.0.34.3 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.3
+       passive-interface Loopback0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n3
+  label: R4
+  node_definition: iol-xe
+  x: 0
+  y: 120
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R4
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.4 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/0
+       description TO-R2
+       ip address 10.0.24.4 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       ip ospf cost 100
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-R3
+       ip address 10.0.34.4 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/2
+       description TO-R5
+       ip address 10.0.45.4 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.4
+       passive-interface Loopback0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n4
+  label: R5
+  node_definition: iol-xe
+  x: 0
+  y: 280
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname R5
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.5 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Loopback1
+       description RECEIVER-LAN
+       ip address 10.5.5.5 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       ip igmp join-group 239.1.1.1
+       ip igmp join-group 239.2.2.2
+       ip igmp join-group 239.10.10.10
+       ip igmp join-group 239.100.1.1
+      !
+      interface Ethernet0/0
+       description TO-R4
+       ip address 10.0.45.5 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.5
+       passive-interface Loopback0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+links:
+- id: l0
+  n1: n0
+  i1: i0
+  n2: n1
+  i2: i0
+  label: R1-Ethernet0/0<->R2-Ethernet0/0
+  conditioning: {}
+- id: l1
+  n1: n0
+  i1: i1
+  n2: n2
+  i2: i0
+  label: R1-Ethernet0/1<->R3-Ethernet0/0
+  conditioning: {}
+- id: l2
+  n1: n1
+  i1: i1
+  n2: n3
+  i2: i0
+  label: R2-Ethernet0/1<->R4-Ethernet0/0
+  conditioning: {}
+- id: l3
+  n1: n2
+  i1: i1
+  n2: n3
+  i2: i1
+  label: R3-Ethernet0/1<->R4-Ethernet0/1
+  conditioning: {}
+- id: l4
+  n1: n3
+  i1: i2
+  n2: n4
+  i2: i0
+  label: R4-Ethernet0/2<->R5-Ethernet0/0
+  conditioning: {}
+annotations:
+- type: rectangle
+  x1: -380
+  y1: -280
+  x2: 760
+  y2: 640
+  rotation: 0
+  border_radius: 12
+  border_color: '#7F7F7FFF'
+  border_style: 4,2
+  color: '#7F7F7F14'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: -370
+  y1: -275
+  text_content: OSPF area 0 pre-configured. Lo0 = 10.255.0.n/32   links = 10.0.xy.0/24 (.n)
+  text_font: monospace
+  text_size: 10
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#7F7F7FFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 60
+  y1: -215
+  text_content: R1 Lo1 10.1.1.1/24 = SOURCE LAN
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -370
+  y1: -120
+  text_content: cost 20
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -370
+  y1: 60
+  text_content: cost 100
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 130
+  y1: 60
+  text_content: |-
+    R3-R4: unicast only
+    NO PIM on this link
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 60
+  y1: 290
+  text_content: |-
+    R5 Lo1 10.5.5.5/24 = RECEIVER LAN
+    (joins 239.1.1.1 239.2.2.2
+     239.10.10.10 239.100.1.1)
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -370
+  y1: 330
+  text_content: 'Tasks, rules and scoring: open the Lab Notes tab (or tasks.md).'
+  text_font: monospace
+  text_size: 10
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
