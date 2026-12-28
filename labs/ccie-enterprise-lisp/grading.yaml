@@ -1,0 +1,99 @@
+# Grading checks for "LISP Sites, VNs and PxTR (CCIE Enterprise)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+# traffic: commands run in order before any check, so map-caches are populated.
+title: "LISP Sites, VNs and PxTR (CCIE Enterprise)"
+pass_mark: 70
+devices: [MSMR, XTR1, XTR2, PXTR, NL]
+
+traffic:
+  - {device: XTR1, command: ping vrf CORP 172.16.2.1 source Loopback10}
+  - {device: XTR1, command: ping vrf GUEST 172.31.2.1 source Loopback20}
+  - {device: XTR2, command: ping vrf CORP 172.16.1.1 source Loopback10}
+  - {device: XTR2, command: ping vrf GUEST 172.31.1.1 source Loopback20}
+  - {device: XTR1, command: ping vrf CORP 198.51.100.1 source Loopback10}
+  - {device: XTR2, command: ping vrf CORP 198.51.100.1 source Loopback10}
+  - {device: NL, command: ping 172.16.1.1 source Loopback0}
+
+x-anchors:
+  ping_ok: &ping_ok
+    - regex: 'Success rate is (100|80|60) percent'
+  ping_fail: &ping_fail
+    - regex: 'Success rate is 0 percent'
+
+tasks:
+  - id: "1.1"
+    title: Map-server and map-resolver
+    points: 3
+    checks:
+      - {device: MSMR, command: show lisp site, description: "all four EID prefixes registered under the right site",
+         expect: [{regex: '^SITE1\s+\S+\s+yes\S*\s+10\.255\.\d\.1:\d+\s+101\s+172\.16\.1\.0/24'},
+                  {regex: '^\s+\S+\s+yes\S*\s+10\.255\.\d\.1:\d+\s+102\s+172\.31\.1\.0/24'},
+                  {regex: '^SITE2\s+\S+\s+yes\S*\s+10\.255\.\d\.2:\d+\s+101\s+172\.16\.2\.0/24'},
+                  {regex: '^\s+\S+\s+yes\S*\s+10\.255\.\d\.2:\d+\s+102\s+172\.31\.2\.0/24'}]}
+      - {device: MSMR, command: show running-config | section router lisp, description: "MS and MR, exact EID records, no more-specifics",
+         expect: [{regex: '^\s+map-server\s*$'}, {regex: '^\s+map-resolver\s*$'}, {not_contains: 'accept-more-specifics'},
+                  {regex: 'eid-record instance-id 101 172\.16\.1\.0/24\s*$'}, {regex: 'eid-record instance-id 102 172\.31\.1\.0/24\s*$'},
+                  {regex: 'eid-record instance-id 101 172\.16\.2\.0/24\s*$'}, {regex: 'eid-record instance-id 102 172\.31\.2\.0/24\s*$'},
+                  {contains: 'SITE1-KEY'}, {contains: 'SITE2-KEY'}]}
+
+  - id: "1.2"
+    title: CORP
+    points: 4
+    checks:
+      - {device: XTR1, command: ping vrf CORP 172.16.2.1 source Loopback10, description: "CORP site 1 -> site 2", expect: *ping_ok}
+      - {device: XTR2, command: ping vrf CORP 172.16.1.1 source Loopback10, description: "CORP site 2 -> site 1", expect: *ping_ok}
+      - {device: XTR1, command: show lisp instance-id 101 ipv4 map-cache 172.16.2.0/24, description: "XTR1 resolved site 2 via LISP in VRF CORP",
+         expect: [{contains: 'EID-table vrf CORP (IID 101)'}, {contains: 'complete'}]}
+      - {device: MSMR, command: show ip route, description: "no EID prefixes in the underlay",
+         expect: [{not_contains: '172.16.'}, {not_contains: '172.31.'}]}
+      - {device: XTR1, command: show ip route, description: "no EID prefixes in XTR1's global table",
+         expect: [{not_contains: '172.16.'}, {not_contains: '172.31.'}]}
+
+  - id: "1.3"
+    title: GUEST
+    points: 3
+    checks:
+      - {device: XTR1, command: ping vrf GUEST 172.31.2.1 source Loopback20, description: "GUEST site 1 -> site 2", expect: *ping_ok}
+      - {device: XTR2, command: ping vrf GUEST 172.31.1.1 source Loopback20, description: "GUEST site 2 -> site 1", expect: *ping_ok}
+      - {device: XTR1, command: show lisp instance-id 102 ipv4 map-cache 172.31.2.0/24, description: "GUEST uses instance 102 / VRF GUEST",
+         expect: [{contains: 'EID-table vrf GUEST (IID 102)'}, {contains: 'complete'}]}
+      - {device: XTR1, command: ping vrf CORP 172.31.2.1 source Loopback10, description: "CORP cannot reach GUEST", expect: *ping_fail}
+      - {device: XTR2, command: ping vrf GUEST 172.16.1.1 source Loopback20, description: "GUEST cannot reach CORP", expect: *ping_fail}
+
+  - id: "2.1"
+    title: RLOC priority and weight
+    points: 4
+    checks:
+      - {device: XTR1, command: show lisp instance-id 101 ipv4 map-cache 172.16.2.0/24, description: "XTR2's RLOCs: equal priority and weight",
+         expect: [{regex: '10\.255\.0\.2\s+\S+\s+up\s+(\d+)/(\d+)'}, {regex: '10\.255\.0\.2\s+\S+\s+up\s+(\d+)/(\d+)\s.*\n(.*\n){5}\s+10\.255\.1\.2\s+\S+\s+up\s+\1/\2\s'}]}
+      - {device: XTR2, command: show lisp instance-id 101 ipv4 map-cache 172.16.1.0/24, description: "XTR1's RLOCs: Lo0 preferred, Lo1 backup",
+         expect: [{regex: '10\.255\.0\.1\s+\S+\s+up\s+1/\d+'}, {regex: '10\.255\.1\.1\s+\S+\s+up\s+([2-9]|\d{2,})/\d+'}]}
+      - {device: XTR2, command: show lisp instance-id 102 ipv4 map-cache 172.31.1.0/24, description: "both XTR1 RLOCs registered for GUEST too",
+         expect: [{regex: '10\.255\.0\.1\s+\S+\s+up\s+1/\d+'}, {regex: '10\.255\.1\.1\s+\S+\s+up\s+([2-9]|\d{2,})/\d+'}]}
+      - {device: XTR1, command: show lisp instance-id 102 ipv4 map-cache 172.31.2.0/24, description: "both XTR2 RLOCs registered for GUEST too",
+         expect: [{regex: '10\.255\.0\.2\s+\S+\s+up\s+'}, {regex: '10\.255\.1\.2\s+\S+\s+up\s+'}]}
+
+  - id: "2.2"
+    title: Proxy xTR
+    points: 4
+    checks:
+      - {device: XTR1, command: ping vrf CORP 198.51.100.1 source Loopback10, description: "CORP site 1 -> internet", expect: *ping_ok}
+      - {device: XTR2, command: ping vrf CORP 198.51.100.1 source Loopback10, description: "CORP site 2 -> internet", expect: *ping_ok}
+      - {device: NL, command: ping 172.16.1.1 source Loopback0, description: "internet -> CORP site 1", expect: *ping_ok}
+      - {device: NL, command: ping 172.16.2.1 source Loopback0, description: "internet -> CORP site 2", expect: *ping_ok}
+      - {device: XTR1, command: ping vrf GUEST 198.51.100.1 source Loopback20, description: "GUEST has no internet", expect: *ping_fail}
+      - {device: PXTR, command: show running-config | section router lisp, description: "PXTR is PITR/PETR for instance 101 only",
+         expect: [{regex: 'proxy-etr'}, {regex: 'proxy-itr 10\.255\.0\.3'}, {contains: 'instance-id 101'}, {not_contains: 'instance-id 102'}]}
+      - {device: NL, command: show ip bgp summary, description: "NL-PXTR eBGP up",
+         expect: [{regex: '^203\.0\.113\.1\s+4\s+65000\s+(\d+\s+){5}\S+\s+\d+\s*$'}]}
+
+  - id: "2.3"
+    title: Advertise the EID space
+    points: 2
+    checks:
+      - {device: NL, command: show ip route bgp, description: "NL learns only 172.16.0.0/16 from PXTR",
+         expect: [{regex: '^B\s+172\.16\.0\.0/16 \[20/\d+\] via 203\.0\.113\.1'}, {count: {regex: '^B\s', equals: 1}},
+                  {not_contains: '172.31.'}]}

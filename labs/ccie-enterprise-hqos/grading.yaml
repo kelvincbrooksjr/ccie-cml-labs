@@ -1,0 +1,77 @@
+# Grading checks for "Hierarchical QoS (CCIE Enterprise)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+# traffic: commands run in order before any check, so every class has packets in its counters.
+title: "Hierarchical QoS (CCIE Enterprise)"
+pass_mark: 70
+devices: [SRC, CE1, PE, CE2, DST]
+
+traffic:
+  - {device: SRC, command: ping 10.20.10.1 source Loopback10 repeat 50}
+  - {device: SRC, command: ping 10.20.10.1 source Loopback20 tos 184 repeat 30}
+  - {device: SRC, command: ping 10.20.20.1 source Loopback99 tos 184 repeat 30}
+  - {device: SRC, command: ping 10.20.10.1 source Loopback1 tos 184 repeat 20}
+
+tasks:
+  - id: "1.1"
+    title: Trust boundary and marking
+    points: 4
+    checks:
+      - {device: CE1, command: show policy-map interface Ethernet0/1 input, description: "MARK-IN inbound on Et0/1, every class marking",
+         expect: [{contains: 'Service-policy input: MARK-IN'},
+                  {regex: '(?s)Class-map: SRC-VOICE .*?Match: access-group.*?dscp ef\s+Packets marked [1-9]'},
+                  {regex: '(?s)Class-map: SRC-VIDEO .*?Match: access-group.*?dscp af41\s+Packets marked [1-9]'},
+                  {regex: '(?s)Class-map: SRC-GUEST .*?Match: access-group.*?dscp cs1\s+Packets marked [1-9]'},
+                  {regex: '(?s)Class-map: class-default .*?dscp default\s+Packets marked [1-9]'}]}
+      - {device: CE1, command: show policy-map interface Ethernet0/0 output, description: "no host-marked EF/CS5 leaks into class-default on the WAN",
+         expect: [{not_regex: '^\s+(ef|cs5)\s+\d+/'}]}
+
+  - id: "1.2"
+    title: WAN queuing
+    points: 4
+    checks:
+      - {device: CE1, command: show policy-map WAN-CHILD, description: "WAN-CHILD classes and parameters",
+         expect: [{regex: 'Class VOICE\s*\n\s+priority (level \d+ )?20 \(%\)'},
+                  {regex: '(?s)Class VIDEO.*?bandwidth remaining 40 \(%\)'},
+                  {regex: '(?s)Class SCAVENGER.*?bandwidth remaining 5 \(%\)'},
+                  {regex: '(?s)Class class-default.*?bandwidth remaining 55 \(%\)'},
+                  {regex: '(?s)Class class-default.*?[Ff]air.?[Qq]ueu'}, {regex: '(?s)Class class-default.*?\n\s+dscp\s+min-threshold'}]}
+      - {device: CE1, command: show class-map, description: "VOICE/VIDEO/SCAVENGER match DSCP",
+         expect: [{regex: '(?s)Class Map match-a\w+ VOICE .*?Match\s+dscp ef'}, {regex: '(?s)Class Map match-a\w+ VIDEO .*?Match\s+dscp af41'},
+                  {regex: '(?s)Class Map match-a\w+ SCAVENGER .*?Match\s+dscp cs1'}]}
+      - {device: CE1, command: show policy-map interface Ethernet0/0 output, description: "LLQ is 20% of the shaped rate (2 Mb/s) and carries voice",
+         expect: [{regex: 'Priority: 20% \(2000 kbps\)'}, {regex: '(?s)Class-map: VOICE .*?\n\s+[1-9]\d* packets'},
+                  {regex: '(?s)Class-map: VIDEO .*?\n\s+[1-9]\d* packets'}, {regex: '(?s)Class-map: SCAVENGER .*?\n\s+[1-9]\d* packets'}]}
+
+  - id: "1.3"
+    title: Shape to the contract
+    points: 3
+    checks:
+      - {device: CE1, command: show policy-map interface Ethernet0/0 output, description: "WAN-PARENT shapes to 10 Mb/s with WAN-CHILD nested",
+         expect: [{contains: 'Service-policy output: WAN-PARENT'}, {regex: 'shape \(average\) cir 10000000'},
+                  {contains: 'Service-policy : WAN-CHILD'}]}
+
+  - id: "2.1"
+    title: Provider policer
+    points: 4
+    checks:
+      - {device: PE, command: show policy-map interface Ethernet0/0 input, description: "SP-IN 2R3C policer: 8M/10M, transmit / CS1 / drop",
+         expect: [{contains: 'Service-policy input: SP-IN'}, {contains: 'cir 8000000 bps'}, {contains: 'pir 10000000 bps'},
+                  {regex: 'conformed [1-9]\d* packets.*actions:\s*\n\s+transmit'},
+                  {regex: 'exceeded \d+ packets.*actions:\s*\n\s+set-dscp-transmit cs1'},
+                  {regex: 'violated \d+ packets.*actions:\s*\n\s+drop'}]}
+
+  - id: "2.2"
+    title: Branch LAN queuing
+    points: 5
+    checks:
+      - {device: CE2, command: show policy-map interface Ethernet0/1.10 output, description: "CORP: 20 Mb/s shaper with CORP-CHILD LLQ 1 Mb/s carrying voice",
+         expect: [{regex: 'shape \(average\) cir 20000000'}, {contains: 'Service-policy : CORP-CHILD'},
+                  {contains: 'Priority: 1000 kbps'}, {regex: '(?s)Match:\s+dscp ef \(46\).*?Priority'},
+                  {regex: '(?s)Service-policy : CORP-CHILD.*?Class-map: \S+ \(match-\w+\)\s*\n\s+[1-9]\d* packets'}]}
+      - {device: CE2, command: show policy-map interface Ethernet0/1.20 output, description: "GUEST limited to 2 Mb/s",
+         expect: [{regex: 'shape \(average\) cir 2000000,|police:\s*\n\s+cir 2000000 bps'}]}
+      - {device: CE2, command: show policy-map interface Ethernet0/1 output, description: "nothing applied to the physical Et0/1",
+         expect: [{not_contains: 'Service-policy output'}]}

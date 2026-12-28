@@ -1,0 +1,594 @@
+lab:
+  title: LISP Sites, VNs and PxTR (CCIE Enterprise)
+  version: 0.1.0
+  description: 'CCIE EI drill: LISP map-server/map-resolver with per-site registration, xTRs with two instance IDs, RLOC priority and weight, and a proxy xTR to a non-LISP network.'
+  notes: |
+    # LISP Sites, VNs and PxTR: CCIE EI Practice Lab
+
+    **Time:** 2 hours · **Points:** 20 · **Pass:** 70% · **Devices:** 5 IOL-XE routers · **CML:** 5 licensed nodes (Free 2.11+ or higher)
+
+    ## Scenario
+
+    Two sites (XTR1 and XTR2) are joined with LISP over an IP underlay. MSMR is the underlay core and will also be the map-server and map-resolver. Each site has two virtual networks: CORP and GUEST. CORP also needs internet access through PXTR, which connects to NL, a non-LISP internet router.
+
+    The underlay (OSPF area 0, RLOC space) is already working, and the VRFs, EID loopbacks and NL are already configured.
+
+    ## General rules
+
+    These apply to every task. Breaking one fails the task where it happens.
+
+    1. Don't change any existing addressing, VRF, OSPF or NL configuration.
+    2. EID prefixes must never be in OSPF or in the global routing table of any router.
+    3. No static routes, and no GRE or other tunnels: all EID traffic is LISP-encapsulated.
+    4. Tasks are graded all-or-nothing. Some tasks depend on others, so read the whole lab before you start.
+
+    ## Addressing
+
+    | Device | RLOC addresses | CORP EID (VRF CORP) | GUEST EID (VRF GUEST) |
+    |---|---|---|---|
+    | XTR1 | Lo0 10.255.0.1, Lo1 10.255.1.1 | Lo10 172.16.1.0/24 | Lo20 172.31.1.0/24 |
+    | XTR2 | Lo0 10.255.0.2, Lo1 10.255.1.2 | Lo10 172.16.2.0/24 | Lo20 172.31.2.0/24 |
+    | PXTR | Lo0 10.255.0.3 | Et0/1 203.0.113.1/30 to NL | – |
+    | MSMR | Lo0 10.255.0.100 | – | – |
+    | NL | – | Et0/0 203.0.113.2/30, Lo0 198.51.100.0/24 (global table, BGP AS 65100) | – |
+
+    | Virtual network | VRF | Instance ID | EID space | Internet |
+    |---|---|---|---|---|
+    | CORP | CORP | 101 | 172.16.0.0/16 | yes, via PXTR |
+    | GUEST | GUEST | 102 | 172.31.0.0/16 | no |
+
+    | Site name on the map-server | Authentication key | Registers |
+    |---|---|---|
+    | SITE1 | SITE1-KEY | XTR1's CORP and GUEST EIDs |
+    | SITE2 | SITE2-KEY | XTR2's CORP and GUEST EIDs |
+
+    ## Section 1: Control plane and VNs
+
+    **Task 1.1: Map-server and map-resolver (3 pts).**
+    - MSMR is both the map-server and the map-resolver.
+    - Define sites SITE1 and SITE2 with their keys. Each site may register **exactly** its own EID prefixes from the table, in the right instance, and nothing more specific.
+
+    **Task 1.2: CORP (4 pts).**
+    - XTR1 and XTR2 are ITRs and ETRs for instance 101, mapped to VRF CORP. Each registers its CORP EID prefix with MSMR, using MSMR as its map-resolver.
+    - XTR1's Lo10 and XTR2's Lo10 must be able to ping each other.
+
+    **Task 1.3: GUEST (3 pts).**
+    - Add instance 102 for VRF GUEST on both xTRs, registered the same way.
+    - XTR1's Lo20 and XTR2's Lo20 must be able to ping each other.
+    - CORP and GUEST must stay isolated from each other.
+
+    ## Section 2: Locators and internet
+
+    **Task 2.1: RLOC priority and weight (4 pts).**
+    - XTR1 uses Lo0 as its primary RLOC and Lo1 only as a backup.
+    - XTR2 load-shares equally between Lo0 and Lo1.
+    - Both xTRs register both of their RLOCs for every EID prefix.
+
+    **Task 2.2: Proxy xTR (4 pts).**
+    - PXTR is a proxy ITR and proxy ETR for instance 101 (VRF CORP) only, using Lo0 as its RLOC.
+    - The xTRs send CORP traffic for non-LISP destinations to PXTR. GUEST must have no internet access.
+    - PXTR peers with NL using eBGP in VRF CORP (PXTR is AS 65000).
+    - XTR1's and XTR2's Lo10 must be able to ping 198.51.100.1, and NL must be able to ping them back.
+
+    **Task 2.3: Advertise the EID space (2 pts).** NL must learn the CORP EID space as the single aggregate 172.16.0.0/16, and nothing else from PXTR.
+nodes:
+- id: n0
+  label: MSMR
+  node_definition: iol-xe
+  x: 0
+  y: 0
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname MSMR
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.100 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/0
+       description TO-XTR1
+       ip address 10.0.1.100 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-XTR2
+       ip address 10.0.2.100 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/2
+       description TO-PXTR
+       ip address 10.0.3.100 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.100
+       passive-interface Loopback0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n1
+  label: XTR1
+  node_definition: iol-xe
+  x: -260
+  y: 160
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname XTR1
+      !
+      no ip domain lookup
+      !
+      vrf definition CORP
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition GUEST
+       address-family ipv4
+       exit-address-family
+      !
+      interface Loopback0
+       description RLOC-A
+       ip address 10.255.0.1 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Loopback1
+       description RLOC-B
+       ip address 10.255.1.1 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Loopback10
+       description CORP-EID-LAN
+       vrf forwarding CORP
+       ip address 172.16.1.1 255.255.255.0
+      !
+      interface Loopback20
+       description GUEST-EID-LAN
+       vrf forwarding GUEST
+       ip address 172.31.1.1 255.255.255.0
+      !
+      interface Ethernet0/0
+       description TO-MSMR-UNDERLAY
+       ip address 10.0.1.1 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.1
+       passive-interface default
+       no passive-interface Ethernet0/0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n2
+  label: XTR2
+  node_definition: iol-xe
+  x: 260
+  y: 160
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname XTR2
+      !
+      no ip domain lookup
+      !
+      vrf definition CORP
+       address-family ipv4
+       exit-address-family
+      !
+      vrf definition GUEST
+       address-family ipv4
+       exit-address-family
+      !
+      interface Loopback0
+       description RLOC-A
+       ip address 10.255.0.2 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Loopback1
+       description RLOC-B
+       ip address 10.255.1.2 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Loopback10
+       description CORP-EID-LAN
+       vrf forwarding CORP
+       ip address 172.16.2.1 255.255.255.0
+      !
+      interface Loopback20
+       description GUEST-EID-LAN
+       vrf forwarding GUEST
+       ip address 172.31.2.1 255.255.255.0
+      !
+      interface Ethernet0/0
+       description TO-MSMR-UNDERLAY
+       ip address 10.0.2.2 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.2
+       passive-interface default
+       no passive-interface Ethernet0/0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n3
+  label: PXTR
+  node_definition: iol-xe
+  x: 0
+  y: -180
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname PXTR
+      !
+      no ip domain lookup
+      !
+      vrf definition CORP
+       address-family ipv4
+       exit-address-family
+      !
+      interface Loopback0
+       description RLOC
+       ip address 10.255.0.3 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/0
+       description TO-MSMR-UNDERLAY
+       ip address 10.0.3.3 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-NL-INTERNET
+       vrf forwarding CORP
+       ip address 203.0.113.1 255.255.255.252
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.3
+       passive-interface default
+       no passive-interface Ethernet0/0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n4
+  label: NL
+  node_definition: iol-xe
+  x: 0
+  y: -360
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname NL
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       description INTERNET-SERVICES
+       ip address 198.51.100.1 255.255.255.0
+      !
+      interface Ethernet0/0
+       description TO-PXTR
+       ip address 203.0.113.2 255.255.255.252
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router bgp 65100
+       bgp router-id 198.51.100.1
+       bgp log-neighbor-changes
+       neighbor 203.0.113.1 remote-as 65000
+       address-family ipv4
+        network 198.51.100.0 mask 255.255.255.0
+        neighbor 203.0.113.1 activate
+       exit-address-family
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+links:
+- id: l0
+  n1: n0
+  i1: i0
+  n2: n1
+  i2: i0
+  label: MSMR-Ethernet0/0<->XTR1-Ethernet0/0
+  conditioning: {}
+- id: l1
+  n1: n0
+  i1: i1
+  n2: n2
+  i2: i0
+  label: MSMR-Ethernet0/1<->XTR2-Ethernet0/0
+  conditioning: {}
+- id: l2
+  n1: n0
+  i1: i2
+  n2: n3
+  i2: i0
+  label: MSMR-Ethernet0/2<->PXTR-Ethernet0/0
+  conditioning: {}
+- id: l3
+  n1: n3
+  i1: i1
+  n2: n4
+  i2: i0
+  label: PXTR-Ethernet0/1<->NL-Ethernet0/0
+  conditioning: {}
+annotations:
+- type: rectangle
+  x1: -380
+  y1: -90
+  x2: 760
+  y2: 350
+  rotation: 0
+  border_radius: 12
+  border_color: '#7F7F7FFF'
+  border_style: 4,2
+  color: '#7F7F7F14'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: -370
+  y1: -85
+  text_content: 'RLOC space: OSPF area 0 (pre-configured). MSMR = underlay core + MS/MR'
+  text_font: monospace
+  text_size: 10
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#7F7F7FFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -480
+  y1: 210
+  text_content: |-
+    XTR1 RLOCs Lo0 10.255.0.1  Lo1 10.255.1.1
+    CORP EID 172.16.1.0/24 (Lo10)
+    GUEST EID 172.31.1.0/24 (Lo20)
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 200
+  y1: 210
+  text_content: |-
+    XTR2 RLOCs Lo0 10.255.0.2  Lo1 10.255.1.2
+    CORP EID 172.16.2.0/24 (Lo10)
+    GUEST EID 172.31.2.0/24 (Lo20)
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 60
+  y1: -200
+  text_content: |-
+    PXTR RLOC Lo0 10.255.0.3
+    Et0/1 VRF CORP 203.0.113.1/30
+    BGP AS 65000
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 60
+  y1: -380
+  text_content: |-
+    NL: non-LISP internet, AS 65100
+    198.51.100.0/24
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -480
+  y1: 330
+  text_content: 'Tasks, rules and scoring: open the Lab Notes tab (or tasks.md).'
+  text_font: monospace
+  text_size: 10
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5

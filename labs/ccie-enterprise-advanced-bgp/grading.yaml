@@ -1,0 +1,121 @@
+# Grading checks for "Advanced BGP (CCIE Enterprise)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing.
+# Grade about 3 minutes after your last change, so BGP has settled.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+title: "Advanced BGP (CCIE Enterprise)"
+pass_mark: 70
+devices: [ISP, R1, R2, R3, R4, R5, CUST]
+
+x-anchors:
+  up: &up '\s+(\d+\s+){5}\S+\s+\d+\s*$'
+
+tasks:
+  - id: "1.1"
+    title: Confederation
+    points: 4
+    checks:
+      - {device: R2, command: show ip bgp summary, description: "R2 in sub-AS 65001, confed-eBGP to R3 (65002) up",
+         expect: [{contains: 'local AS number 65001'}, {regex: '^10\.0\.23\.3\s+4\s+65002\s+(\d+\s+){5}\S+\s+\d+\s*$'}]}
+      - {device: R5, command: show ip bgp summary, description: "R5 in sub-AS 65002",
+         expect: [{contains: 'local AS number 65002'}]}
+      - {device: R1, command: show running-config | section router bgp, description: "R1 has no session to sub-AS 65002",
+         expect: [{contains: 'bgp confederation identifier 100'}, {not_regex: 'remote-as 65002'}]}
+      - {device: R4, command: show ip bgp 200.0.0.0, description: "R4 sees the sub-AS in parentheses",
+         expect: [{contains: '(65002) 200'}]}
+      - {device: ISP, command: show ip bgp 172.20.0.0, description: "ISP sees AS 100 only, no sub-AS numbers",
+         expect: [{regex: '^\s+100 \d'}, {not_contains: '6500'}]}
+
+  - id: "1.2"
+    title: Route reflector
+    points: 3
+    checks:
+      - {device: R2, command: show running-config | section router bgp, description: "R2 cluster ID 0.0.0.22",
+         expect: [{regex: 'bgp cluster-id 0\.0\.0\.22\s*$'}]}
+      - {device: R4, command: show ip bgp 200.0.0.0, description: "R4 learns ISP routes from R2", expect: [{contains: 'from 10.255.0.2'}]}
+      - {device: R2, command: show ip bgp neighbors 10.255.0.1 | include Route-Reflector, description: "R1 is an RR client", expect: [{contains: 'Route-Reflector Client'}]}
+      - {device: R2, command: show ip bgp neighbors 10.255.0.4 | include Route-Reflector, description: "R4 is an RR client", expect: [{contains: 'Route-Reflector Client'}]}
+      - {device: R1, command: show ip bgp summary, description: "R1 peers with R2 (Lo0) and the ISP only",
+         expect: [{regex: '^10\.255\.0\.2\s+4\s+65001\s+(\d+\s+){5}\S+\s+\d+\s*$'}, {not_regex: '^10\.255\.0\.4\s'}]}
+      - {device: R3, command: show ip bgp summary, description: "R3-R5 iBGP over Lo0 up",
+         expect: [{regex: '^10\.255\.0\.5\s+4\s+65002\s+(\d+\s+){5}\S+\s+\d+\s*$'}]}
+
+  - id: "1.3"
+    title: Next hops
+    points: 2
+    checks:
+      - {device: R4, command: show ip bgp 200.0.0.0, description: "R4 has a best path for 200.0.0.0/24", expect: [{regex: 'valid, \S+, best'}]}
+      - {device: R4, command: show ip bgp 172.20.0.0, description: "R4 has a best path for 172.20.0.0/16", expect: [{regex: 'valid, \S+, best'}]}
+      - {device: R5, command: show ip bgp, description: "R5 has best paths for both ISP prefixes",
+         expect: [{regex: '^ \*>\s*i?\s*200\.0\.0\.0'}, {regex: '^ \*>\s*i?\s*200\.0\.1\.0'}]}
+      - {device: R1, command: show ip bgp 172.20.0.0, description: "R1 has a valid best path to CUST", expect: [{contains: 'best'}]}
+      - {device: R2, command: show ip route ospf, description: "ISP/CUST links not in OSPF", expect: [{not_contains: '198.18.'}]}
+
+  - id: "2.1"
+    title: Primary exit and best-external
+    points: 4
+    checks:
+      - {device: R4, command: show ip bgp 200.0.0.0, description: "best path exits via R3 with local preference 200",
+         expect: [{regex: '(?s)10\.0\.23\.3 .*?localpref 200, valid.*?best'}]}
+      - {device: R5, command: show ip bgp 200.0.1.0, description: "R5 exits via R3 too", expect: [{contains: 'localpref 200'}]}
+      - {device: R1, command: show ip bgp 200.0.0.0, description: "R1 advertises its external path as best-external",
+         expect: [{contains: 'Advertise-best-external'}, {contains: 'advertise-best-external'}]}
+      - {device: R2, command: show ip bgp 200.0.0.0, description: "R2 holds both exit paths",
+         expect: [{contains: 'Paths: (2 available'}, {contains: '10.255.0.1 '}]}
+
+  - id: "2.2"
+    title: Add-paths and PIC
+    points: 4
+    checks:
+      - {device: R4, command: show ip bgp 200.0.0.0, description: "R4 receives two paths with path IDs, backup installed",
+         expect: [{contains: 'Paths: (2 available'}, {regex: 'rx pathid: 0x[1-9]'}, {contains: 'backup/repair'}]}
+      - {device: R4, command: show ip cef 200.0.0.0 detail, description: "backup path pre-installed in CEF", expect: [{contains: 'repair'}]}
+      - {device: R2, command: show ip bgp neighbors 10.255.0.1 | include Additional|additional, description: "add-paths not negotiated toward R1",
+         expect: [{not_regex: 'Additional paths (send|receive|send and receive)[^\n]*(advertised and received|received and advertised)'}]}
+
+  - id: "3.1"
+    title: Outbound route filtering
+    points: 3
+    checks:
+      - {device: R2, command: show ip bgp neighbors 10.255.0.4 received prefix-filter, description: "R2 holds R4's ORF",
+         expect: [{regex: 'permit 200\.0\.0\.0/24'}, {regex: 'permit 172\.20\.0\.0/16'}]}
+      - {device: R2, command: show ip bgp neighbors 10.255.0.4 advertised-routes, description: "R2 doesn't send 200.0.1.0/24",
+         expect: [{contains: '200.0.0.0'}, {contains: '172.20.0.0'}, {not_contains: '200.0.1.0'}]}
+      - {device: R2, command: show running-config | section router bgp, description: "no outbound filter toward R4 on R2",
+         expect: [{not_regex: 'neighbor 10\.255\.0\.4 (prefix-list|route-map|distribute-list|filter-list) \S+ out'}]}
+
+  - id: "3.2"
+    title: Dampening
+    points: 2
+    checks:
+      - {device: R1, command: show ip bgp dampening parameters, description: "R1 dampening 10/750/2000/40",
+         expect: [{regex: 'Half-life time\s+:\s+10 mins'}, {regex: 'Max suppress time:\s+40 mins'}, {regex: 'Suppress penalty\s+:\s+2000'}, {regex: 'Reuse penalty\s+:\s+750'}]}
+      - {device: R3, command: show ip bgp dampening parameters, description: "R3 dampening 10/750/2000/40",
+         expect: [{regex: 'Half-life time\s+:\s+10 mins'}, {regex: 'Max suppress time:\s+40 mins'}, {regex: 'Suppress penalty\s+:\s+2000'}, {regex: 'Reuse penalty\s+:\s+750'}]}
+
+  - id: "3.3"
+    title: BFD
+    points: 2
+    checks:
+      - {device: R1, command: show bfd neighbors, description: "R1-ISP BFD up", expect: [{regex: '198\.18\.1\.2\s+\S+\s+Up\s+Up\s+Et0/0'}]}
+      - {device: R3, command: show bfd neighbors, description: "R3-ISP BFD up", expect: [{regex: '198\.18\.3\.2\s+\S+\s+Up\s+Up\s+Et0/0'}]}
+      - {device: R1, command: show ip bgp neighbors 198.18.1.2 | include BFD, description: "R1 BGP session registered with BFD", expect: [{contains: 'BFD'}]}
+      - {device: R3, command: show ip bgp neighbors 198.18.3.2 | include BFD, description: "R3 BGP session registered with BFD", expect: [{contains: 'BFD'}]}
+
+  - id: "4.1"
+    title: AS migration
+    points: 4
+    checks:
+      - {device: CUST, command: show ip bgp, description: "CUST sees ISP prefixes as 64999 200",
+         expect: [{regex: '200\.0\.0\.0\s+198\.18\.5\.1\s+\d+ 64999 200 i'}, {regex: '200\.0\.1\.0\s+198\.18\.5\.1\s+\d+ 64999 200 i'}]}
+      - {device: ISP, command: show ip bgp 172.20.0.0, description: "ISP sees 172.20.0.0/16 as 100 300",
+         expect: [{regex: '^\s+100 300\s*$'}, {not_contains: '64999'}]}
+      - {device: R4, command: show ip bgp 172.20.0.0, description: "no 64999 inside AS 100", expect: [{not_contains: '64999'}]}
+
+  - id: "4.2"
+    title: Protect the session
+    points: 2
+    checks:
+      - {device: R5, command: show ip bgp neighbors 198.18.5.2, description: "max 5, warn at 80%, restart after 5 min",
+         expect: [{contains: 'Maximum prefixes allowed 5'}, {regex: 'Threshold for warning message 80%.*restart interval 5 min'}]}

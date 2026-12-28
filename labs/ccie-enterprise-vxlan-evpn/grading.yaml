@@ -1,0 +1,85 @@
+# Grading checks for "VXLAN BGP EVPN on Cat8000v (CCIE Enterprise)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing.
+# Cat8000v CLI is slow on small hosts: grading can take several minutes.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+# traffic: commands run in order before any check, so MAC tables are populated.
+title: "VXLAN BGP EVPN on Cat8000v (CCIE Enterprise)"
+pass_mark: 70
+devices: [SPINE, LEAF1, LEAF2, H1, H2, H3, H4]
+
+traffic:
+  - {device: H1, command: ping -c 3 192.168.20.12}
+  - {device: H3, command: ping -c 3 192.168.30.14}
+
+x-anchors:
+  host_ok: &host_ok
+    - regex: ' 0% packet loss'
+
+tasks:
+  - id: "0"
+    title: License level
+    points: 1
+    checks:
+      - {device: LEAF1, command: show version | include License Level, description: "LEAF1 runs network-advantage", expect: [{contains: 'License Level: network-advantage'}]}
+      - {device: LEAF2, command: show version | include License Level, description: "LEAF2 runs network-advantage", expect: [{contains: 'License Level: network-advantage'}]}
+
+  - id: "1.1"
+    title: BGP EVPN
+    points: 4
+    checks:
+      - {device: LEAF1, command: show bgp l2vpn evpn summary, description: "LEAF1-LEAF2 EVPN session up over Loopback0",
+         expect: [{contains: 'local AS number 65000'}, {regex: '^10\.255\.0\.2\s+4\s+65000\s+(\d+\s+){5}\S+\s+[1-9]\d*\s*$'}]}
+      - {device: LEAF2, command: show bgp l2vpn evpn summary, description: "LEAF2-LEAF1 EVPN session up",
+         expect: [{regex: '^10\.255\.0\.1\s+4\s+65000\s+(\d+\s+){5}\S+\s+[1-9]\d*\s*$'}]}
+      - {device: LEAF1, command: show bgp ipv4 unicast summary, description: "no IPv4 unicast session", expect: [{not_contains: '10.255.0.2'}]}
+      - {device: LEAF1, command: show running-config | section router bgp, description: "both communities sent",
+         expect: [{regex: 'neighbor 10\.255\.0\.2 send-community (both|extended)'}]}
+
+  - id: "1.2"
+    title: EVPN globals
+    points: 2
+    checks:
+      - {device: LEAF1, command: show running-config | section ^l2vpn evpn$, description: "LEAF1 ingress replication, router ID Lo0",
+         expect: [{contains: 'replication-type ingress'}, {contains: 'router-id Loopback0'}]}
+      - {device: LEAF2, command: show running-config | section ^l2vpn evpn$, description: "LEAF2 ingress replication, router ID Lo0",
+         expect: [{contains: 'replication-type ingress'}, {contains: 'router-id Loopback0'}]}
+
+  - id: "2.1"
+    title: Segment 20
+    points: 4
+    checks:
+      - {device: LEAF1, command: show bridge-domain 20, description: "BD 20 has Gi3 and VNI 10020",
+         expect: [{contains: 'GigabitEthernet3 service instance 20'}, {contains: 'vni 10020'}]}
+      - {device: LEAF2, command: show bridge-domain 20, description: "BD 20 has Gi3 and VNI 10020",
+         expect: [{contains: 'GigabitEthernet3 service instance 20'}, {contains: 'vni 10020'}]}
+      - {device: LEAF1, command: show running-config interface nve1, description: "NVE: Lo0 source, BGP, ingress replication",
+         expect: [{contains: 'source-interface Loopback0'}, {contains: 'host-reachability protocol bgp'}, {contains: 'member vni 10020 ingress-replication'}]}
+      - {device: LEAF1, command: show nve peers, description: "VNI 10020 peer learned through the control plane",
+         expect: [{regex: 'nve1\s+10020\s+L2CP\s+10\.255\.0\.2\s+.*UP'}]}
+      - {device: H1, command: ping -c 3 192.168.20.12, description: "H1 -> H2", expect: *host_ok}
+
+  - id: "2.2"
+    title: Segment 30 with manual RD and RT
+    points: 4
+    checks:
+      - {device: LEAF1, command: show l2vpn evpn evi 30 detail, description: "LEAF1 EVI 30: RD 10.255.0.1:3000 (cfg), RT 65000:30",
+         expect: [{contains: 'RD:                       10.255.0.1:3000 (cfg)'}, {regex: 'Import-RTs:\s+65000:30\s*$'}, {regex: 'Export-RTs:\s+65000:30\s*$'}, {contains: 'L2 VNI:                 10030'}]}
+      - {device: LEAF2, command: show l2vpn evpn evi 30 detail, description: "LEAF2 EVI 30: RD 10.255.0.2:3000 (cfg), RT 65000:30",
+         expect: [{contains: 'RD:                       10.255.0.2:3000 (cfg)'}, {regex: 'Import-RTs:\s+65000:30\s*$'}, {regex: 'Export-RTs:\s+65000:30\s*$'}, {contains: 'L2 VNI:                 10030'}]}
+      - {device: LEAF2, command: show bridge-domain 30, description: "BD 30 has Gi4 and VNI 10030",
+         expect: [{contains: 'GigabitEthernet4 service instance 30'}, {contains: 'vni 10030'}]}
+      - {device: H3, command: ping -c 3 192.168.30.14, description: "H3 -> H4", expect: *host_ok}
+
+  - id: "2.3"
+    title: Isolation and verification
+    points: 3
+    checks:
+      - {device: LEAF1, command: show bridge-domain 20, description: "BD 20 has no segment-30 port", expect: [{not_contains: 'GigabitEthernet4'}]}
+      - {device: LEAF1, command: show bridge-domain 30, description: "BD 30 has no segment-20 port", expect: [{not_contains: 'GigabitEthernet3'}]}
+      - {device: LEAF1, command: show ip interface brief, description: "no routed BDI between segments", expect: [{not_regex: '^BDI'}]}
+      - {device: LEAF1, command: show l2vpn evpn mac, description: "remote MACs in both EVIs learned via EVPN",
+         expect: [{regex: '\s20\s+20\s+\S+\s+0\s+10\.255\.0\.2'}, {regex: '\s30\s+30\s+\S+\s+0\s+10\.255\.0\.2'}]}
+      - {device: LEAF1, command: show bgp l2vpn evpn, description: "type-3 routes from LEAF2 for both EVIs",
+         expect: [{regex: '\[3\]\[10\.255\.0\.2:20\]\[0\]\[32\]\[10\.255\.0\.2\]'}, {regex: '\[3\]\[10\.255\.0\.2:3000\]\[0\]\[32\]\[10\.255\.0\.2\]'}]}

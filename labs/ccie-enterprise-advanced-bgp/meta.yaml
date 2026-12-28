@@ -1,0 +1,4 @@
+level: CCIE
+track: Enterprise
+time: 3h
+topics: [BGP confederation, route reflector cluster-id, best-external, add-paths, BGP PIC, ORF, dampening, BFD, local-as replace-as, maximum-prefix]

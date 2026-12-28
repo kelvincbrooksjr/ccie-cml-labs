@@ -1,0 +1,4 @@
+level: CCIE
+track: Enterprise
+time: 2h
+topics: [MQC, trust boundary, DSCP marking, LLQ, CBWFQ, bandwidth remaining, WRED, hierarchical shaping, two-rate three-color policer, subinterface QoS]

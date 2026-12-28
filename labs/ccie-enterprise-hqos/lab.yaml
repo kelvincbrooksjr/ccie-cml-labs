@@ -1,0 +1,545 @@
+lab:
+  title: Hierarchical QoS (CCIE Enterprise)
+  version: 0.1.0
+  description: 'CCIE EI drill: trust boundary and marking, LLQ/CBWFQ with WRED, a hierarchical shaper, a two-rate three-color policer and queuing on subinterfaces.'
+  notes: |
+    # Hierarchical QoS: CCIE EI Practice Lab
+
+    **Time:** 2 hours · **Points:** 20 · **Pass:** 70% · **Devices:** 5 IOL-XE routers · **CML:** 5 licensed nodes (Free 2.11+ or higher)
+
+    ## Scenario
+
+    HQ (CE1) connects to a branch (CE2) over a provider WAN. CE1's WAN port runs at 100 Mb/s, but the contract is only 10 Mb/s, and the provider (PE) polices anything above it. SRC stands in for the HQ campus: each of its loopbacks is a group of end hosts. DST stands in for the branch LAN, with a CORP and a GUEST VLAN.
+
+    Routing (OSPF area 0) is already working everywhere. This lab is only about QoS.
+
+    ## General rules
+
+    These apply to every task. Breaking one fails the task where it happens.
+
+    1. Don't change any addressing or routing. Don't configure SRC or DST.
+    2. Use exactly the class-map and policy-map names given. Match on DSCP everywhere except in `MARK-IN`.
+    3. Use MQC only: no legacy `rate-limit`, `traffic-shape`, `priority-list` or `custom-queue`.
+    4. Tasks are graded all-or-nothing. Some tasks depend on others, so read the whole lab before you start.
+
+    ## Addressing and traffic
+
+    | Source on SRC | Subnet | Traffic type | DSCP it must carry after CE1 |
+    |---|---|---|---|
+    | Loopback10 | 10.10.10.0/24 | Voice | EF |
+    | Loopback20 | 10.10.20.0/24 | Video | AF41 |
+    | Loopback99 | 10.10.99.0/24 | Guest | CS1 |
+    | Loopback1 | 10.10.1.0/24 | Data | default (0) |
+
+    The hosts are **untrusted**: they may send any DSCP, and CE1 must overwrite it with the value in the table. The grader sends test traffic from each loopback, including data marked EF by the host, to DST's CORP address 10.20.10.1 (guest traffic goes to 10.20.20.1).
+
+    | Link | Interfaces | Subnet |
+    |---|---|---|
+    | SRC–CE1 | Et0/0 – Et0/1 | 10.0.1.0/24 |
+    | CE1–PE | Et0/0 – Et0/0 | 100.64.1.0/30 |
+    | PE–CE2 | Et0/1 – Et0/0 | 100.64.2.0/30 |
+    | CE2–DST | Et0/1.10 / .20 – Et0/0.10 / .20 | 10.20.10.0/24 (CORP), 10.20.20.0/24 (GUEST) |
+
+    ## Section 1: HQ edge (CE1)
+
+    **Task 1.1: Trust boundary and marking (4 pts).**
+    - Create class-maps `SRC-VOICE`, `SRC-VIDEO` and `SRC-GUEST` that match the source subnets in the table, using ACLs.
+    - Policy-map `MARK-IN`, applied inbound on CE1 Et0/1, sets the DSCP from the table for each class, and sets every other packet to DSCP 0.
+
+    **Task 1.2: WAN queuing (4 pts).** Create class-maps `VOICE` (EF), `VIDEO` (AF41) and `SCAVENGER` (CS1), and policy-map `WAN-CHILD`:
+    - `VOICE`: strict priority, 20% of the shaped rate. Voice must never use more than that, even when the link is idle.
+    - `VIDEO`: 40% of the bandwidth left after the priority queue.
+    - `SCAVENGER`: 5% of the bandwidth left after the priority queue.
+    - `class-default`: the remaining 55%, flow-based fair queuing and DSCP-based WRED.
+
+    **Task 1.3: Shape to the contract (3 pts).** Policy-map `WAN-PARENT` shapes all traffic to 10 Mb/s and applies `WAN-CHILD` to the shaped traffic. Apply it outbound on CE1 Et0/0.
+
+    ## Section 2: Provider and branch
+
+    **Task 2.1: Provider policer (4 pts).** On PE, policy-map `SP-IN`, applied inbound on Et0/0, polices everything from CE1 with a **two-rate, three-color** policer: CIR 8 Mb/s, PIR 10 Mb/s.
+    - Conforming traffic passes unchanged.
+    - Exceeding traffic is re-marked to CS1 and sent.
+    - Violating traffic is dropped.
+
+    **Task 2.2: Branch LAN queuing (5 pts).** On CE2, toward DST:
+    - CORP (Et0/1.10): give voice (EF) a strict-priority queue of 1 Mb/s, in policy-map `CORP-CHILD`, and limit the whole subinterface to 20 Mb/s.
+    - GUEST (Et0/1.20): limit it to 2 Mb/s.
+    - Apply your policies to the subinterfaces, not to Et0/1 itself.
+nodes:
+- id: n0
+  label: SRC
+  node_definition: iol-xe
+  x: -480
+  y: 0
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname SRC
+      !
+      no ip domain lookup
+      !
+      interface Loopback1
+       description DATA-USERS
+       ip address 10.10.1.1 255.255.255.0
+       ip ospf 1 area 0
+       ip ospf network point-to-point
+       no shutdown
+      !
+      interface Loopback10
+       description VOICE-PHONES
+       ip address 10.10.10.1 255.255.255.0
+       ip ospf 1 area 0
+       ip ospf network point-to-point
+       no shutdown
+      !
+      interface Loopback20
+       description VIDEO-ENDPOINTS
+       ip address 10.10.20.1 255.255.255.0
+       ip ospf 1 area 0
+       ip ospf network point-to-point
+       no shutdown
+      !
+      interface Loopback99
+       description GUEST-WIFI
+       ip address 10.10.99.1 255.255.255.0
+       ip ospf 1 area 0
+       ip ospf network point-to-point
+       no shutdown
+      !
+      interface Ethernet0/0
+       description TO-CE1
+       ip address 10.0.1.1 255.255.255.0
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.11
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n1
+  label: CE1
+  node_definition: iol-xe
+  x: -240
+  y: 0
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname CE1
+      !
+      no ip domain lookup
+      !
+      interface Ethernet0/0
+       description TO-PE-WAN-100M-LINK-10M-CONTRACT
+       ip address 100.64.1.1 255.255.255.252
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-SRC-CAMPUS
+       ip address 10.0.1.2 255.255.255.0
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.1
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n2
+  label: PE
+  node_definition: iol-xe
+  x: 0
+  y: 0
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname PE
+      !
+      no ip domain lookup
+      !
+      interface Ethernet0/0
+       description TO-CE1
+       ip address 100.64.1.2 255.255.255.252
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-CE2
+       ip address 100.64.2.2 255.255.255.252
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.100
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n3
+  label: CE2
+  node_definition: iol-xe
+  x: 240
+  y: 0
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname CE2
+      !
+      no ip domain lookup
+      !
+      interface Ethernet0/0
+       description TO-PE
+       ip address 100.64.2.1 255.255.255.252
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-DST-TRUNK
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/1.10
+       description CORP
+       encapsulation dot1Q 10
+       ip address 10.20.10.2 255.255.255.0
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/1.20
+       description GUEST
+       encapsulation dot1Q 20
+       ip address 10.20.20.2 255.255.255.0
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.2
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: n4
+  label: DST
+  node_definition: iol-xe
+  x: 480
+  y: 0
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname DST
+      !
+      no ip domain lookup
+      !
+      interface Ethernet0/0
+       description TO-CE2-TRUNK
+       no ip address
+       no shutdown
+      !
+      interface Ethernet0/0.10
+       description CORP
+       encapsulation dot1Q 10
+       ip address 10.20.10.1 255.255.255.0
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/0.20
+       description GUEST
+       encapsulation dot1Q 20
+       ip address 10.20.20.1 255.255.255.0
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/1
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.12
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: i0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: i1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: i2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: i3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+links:
+- id: l0
+  n1: n0
+  i1: i0
+  n2: n1
+  i2: i1
+  label: SRC-Ethernet0/0<->CE1-Ethernet0/1
+  conditioning: {}
+- id: l1
+  n1: n1
+  i1: i0
+  n2: n2
+  i2: i0
+  label: CE1-Ethernet0/0<->PE-Ethernet0/0
+  conditioning: {}
+- id: l2
+  n1: n2
+  i1: i1
+  n2: n3
+  i2: i0
+  label: PE-Ethernet0/1<->CE2-Ethernet0/0
+  conditioning: {}
+- id: l3
+  n1: n3
+  i1: i1
+  n2: n4
+  i2: i0
+  label: CE2-Ethernet0/1<->DST-Ethernet0/0
+  conditioning: {}
+annotations:
+- type: rectangle
+  x1: -110
+  y1: -90
+  x2: 220
+  y2: 160
+  rotation: 0
+  border_radius: 12
+  border_color: '#7F7F7FFF'
+  border_style: 4,2
+  color: '#7F7F7F14'
+  thickness: 2
+  z_index: 0
+- type: text
+  x1: -100
+  y1: -85
+  text_content: Service provider
+  text_font: monospace
+  text_size: 10
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#7F7F7FFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -560
+  y1: -150
+  text_content: |-
+    SRC loopbacks (untrusted hosts):
+    Lo1 10.10.1.0/24 data
+    Lo10 10.10.10.0/24 voice
+    Lo20 10.10.20.0/24 video
+    Lo99 10.10.99.0/24 guest
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -250
+  y1: 60
+  text_content: |-
+    WAN: 100 Mb/s port,
+    10 Mb/s contract
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 380
+  y1: 60
+  text_content: |-
+    .10 CORP 10.20.10.0/24
+    .20 GUEST 10.20.20.0/24
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -560
+  y1: 160
+  text_content: 'OSPF area 0 is pre-configured everywhere. Links: SRC-CE1 10.0.1.0/24, CE1-PE 100.64.1.0/30, PE-CE2 100.64.2.0/30'
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -560
+  y1: 190
+  text_content: 'Tasks, rules and scoring: open the Lab Notes tab (or tasks.md).'
+  text_font: monospace
+  text_size: 10
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5

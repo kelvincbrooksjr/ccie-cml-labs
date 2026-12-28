@@ -1,0 +1,477 @@
+lab:
+  title: VXLAN BGP EVPN on Cat8000v (CCIE Enterprise)
+  version: 0.1.0
+  description: 'CCIE EI drill: layer-2 VXLAN with a BGP EVPN control plane on Cat8000v: EVPN instances, bridge domains, NVE, ingress replication and route targets.'
+  notes: |
+    # VXLAN BGP EVPN on Cat8000v: CCIE EI Practice Lab
+
+    **Time:** 2 hours (plus about 20 minutes for Task 0) · **Points:** 18 · **Pass:** 70% · **Devices:** 2 Cat8000v, 1 IOL-XE, 4 hosts · **CML:** 3 licensed nodes (Free 2.11+ or higher) · **RAM:** about 9 GB
+
+    ## Scenario
+
+    Two leaf routers (LEAF1 and LEAF2, Cat8000v) stretch two layer-2 segments across a routed underlay with VXLAN, using BGP EVPN as the control plane. SPINE is a plain IP router that carries the underlay. Hosts H1–H4 sit on the leaves' host ports.
+
+    The underlay (OSPF area 0) is already working. Nothing VXLAN or BGP is configured.
+
+    **Performance note.** Cat8000v is a heavy image. On a small CML host each leaf can take 10 minutes or more to boot and its CLI can be slow. That's the platform, not your configuration.
+
+    ## General rules
+
+    These apply to every task. Breaking one fails the task where it happens.
+
+    1. Don't configure SPINE or the hosts. Don't change any underlay addressing or OSPF.
+    2. All overlay traffic between the leaves must be VXLAN-encapsulated, with the leaves' Loopback0 as the VTEP addresses.
+    3. Use ingress replication for broadcast, unknown unicast and multicast traffic. No multicast in the underlay.
+    4. Tasks are graded all-or-nothing. Some tasks depend on others, so read the whole lab before you start.
+
+    ## Addressing
+
+    | Device | Loopback0 (VTEP, BGP) | Uplink | Host ports |
+    |---|---|---|---|
+    | LEAF1 | 10.255.0.1 | Gi2 10.0.1.1/24 | Gi3: H1, Gi4: H3 |
+    | LEAF2 | 10.255.0.2 | Gi2 10.0.2.2/24 | Gi3: H2, Gi4: H4 |
+    | SPINE | 10.255.0.100 | Et0/0 to LEAF1, Et0/1 to LEAF2 | – |
+
+    | Segment | Hosts | EVPN instance | VNI | Route distinguisher | Route target |
+    |---|---|---|---|---|---|
+    | 20 | H1 192.168.20.11, H2 192.168.20.12 | 20 | 10020 | automatic | automatic |
+    | 30 | H3 192.168.30.13, H4 192.168.30.14 | 30 | 10030 | `<Loopback0>:3000` | 65000:30 |
+
+    The hosts send untagged frames.
+
+    ## Section 0: Platform
+
+    **Task 0: License level (1 pt).** VXLAN on Cat8000v needs the `network-advantage` license level. Set it on both leaves, with the `dna-advantage` add-on, save the configuration and reload each leaf once. Wait for both to come back before you continue.
+
+    ## Section 1: Control plane
+
+    **Task 1.1: BGP EVPN (4 pts).**
+    - LEAF1 and LEAF2 run iBGP in AS 65000 between their Loopback0 addresses, in the L2VPN EVPN address family only. No IPv4 unicast session.
+    - Send both standard and extended communities.
+
+    **Task 1.2: EVPN globals (2 pts).** On both leaves, EVPN uses ingress replication and takes its router ID from Loopback0.
+
+    ## Section 2: Segments
+
+    **Task 2.1: Segment 20 (4 pts).**
+    - Create EVPN instance 20 (VLAN-based, VXLAN encapsulation) and map it to VNI 10020 in bridge domain 20.
+    - Put each leaf's Gi3 host port in bridge domain 20.
+    - Build the NVE interface: Loopback0 as the source, BGP as the host-reachability protocol, and VNI 10020 with ingress replication.
+    - H1 and H2 must be able to ping each other.
+
+    **Task 2.2: Segment 30 with manual RD and RT (4 pts).**
+    - Do the same for segment 30 on Gi4: EVPN instance 30, VNI 10030, bridge domain 30.
+    - EVPN instance 30 must use the route distinguisher and route target from the segment table instead of the automatic ones.
+    - H3 and H4 must be able to ping each other.
+
+    **Task 2.3: Isolation and verification (3 pts).**
+    - Segments 20 and 30 stay separate layer-2 domains: nothing may bridge or route between them.
+    - Each leaf must learn the remote hosts' MAC addresses through EVPN (route type 2), and each other's VTEP through inclusive-multicast routes (route type 3).
+nodes:
+- id: sp
+  label: SPINE
+  node_definition: iol-xe
+  x: 0
+  y: -200
+  tags: []
+  configuration:
+  - name: ios_config.txt
+    content: |
+      hostname SPINE
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       ip address 10.255.0.100 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface Ethernet0/0
+       description TO-LEAF1
+       ip address 10.0.1.100 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/1
+       description TO-LEAF2
+       ip address 10.0.2.100 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface Ethernet0/2
+       no ip address
+       shutdown
+      !
+      interface Ethernet0/3
+       no ip address
+       shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.100
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: spi0
+    label: Ethernet0/0
+    type: physical
+    slot: 0
+  - id: spi1
+    label: Ethernet0/1
+    type: physical
+    slot: 1
+  - id: spi2
+    label: Ethernet0/2
+    type: physical
+    slot: 2
+  - id: spi3
+    label: Ethernet0/3
+    type: physical
+    slot: 3
+- id: l1
+  label: LEAF1
+  node_definition: cat8000v
+  x: -240
+  y: 0
+  tags: []
+  configuration:
+  - name: iosxe_config.txt
+    content: |
+      hostname LEAF1
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       description VTEP-AND-BGP
+       ip address 10.255.0.1 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface GigabitEthernet1
+       no ip address
+       shutdown
+      !
+      interface GigabitEthernet2
+       description TO-SPINE
+       ip address 10.0.1.1 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface GigabitEthernet3
+       description HOST-PORT-SEGMENT-20
+       no ip address
+       no shutdown
+      !
+      interface GigabitEthernet4
+       description HOST-PORT-SEGMENT-30
+       no ip address
+       no shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.1
+       passive-interface Loopback0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: l1i0
+    label: GigabitEthernet1
+    type: physical
+    slot: 0
+  - id: l1i1
+    label: GigabitEthernet2
+    type: physical
+    slot: 1
+  - id: l1i2
+    label: GigabitEthernet3
+    type: physical
+    slot: 2
+  - id: l1i3
+    label: GigabitEthernet4
+    type: physical
+    slot: 3
+- id: l2
+  label: LEAF2
+  node_definition: cat8000v
+  x: 240
+  y: 0
+  tags: []
+  configuration:
+  - name: iosxe_config.txt
+    content: |
+      hostname LEAF2
+      !
+      no ip domain lookup
+      !
+      interface Loopback0
+       description VTEP-AND-BGP
+       ip address 10.255.0.2 255.255.255.255
+       ip ospf 1 area 0
+      !
+      interface GigabitEthernet1
+       no ip address
+       shutdown
+      !
+      interface GigabitEthernet2
+       description TO-SPINE
+       ip address 10.0.2.2 255.255.255.0
+       ip ospf network point-to-point
+       ip ospf 1 area 0
+       no shutdown
+      !
+      interface GigabitEthernet3
+       description HOST-PORT-SEGMENT-20
+       no ip address
+       no shutdown
+      !
+      interface GigabitEthernet4
+       description HOST-PORT-SEGMENT-30
+       no ip address
+       no shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.2
+       passive-interface Loopback0
+      !
+      line con 0
+       exec-timeout 0 0
+       logging synchronous
+      !
+      end
+  interfaces:
+  - id: l2i0
+    label: GigabitEthernet1
+    type: physical
+    slot: 0
+  - id: l2i1
+    label: GigabitEthernet2
+    type: physical
+    slot: 1
+  - id: l2i2
+    label: GigabitEthernet3
+    type: physical
+    slot: 2
+  - id: l2i3
+    label: GigabitEthernet4
+    type: physical
+    slot: 3
+- id: h1
+  label: H1
+  node_definition: server
+  x: -360
+  y: 200
+  tags: []
+  configuration:
+  - name: iosxe_config.txt
+    content: |
+      # this is a shell script which will be sourced at boot
+      hostname H1
+      # configurable user account
+      USERNAME=cisco
+      PASSWORD=cisco
+      TC_PASSWORD=
+
+      #!/bin/sh
+      ifconfig eth0 192.168.20.11 netmask 255.255.255.0 up
+  interfaces:
+  - id: h1i0
+    label: eth0
+    type: physical
+    slot: 0
+- id: h3
+  label: H3
+  node_definition: server
+  x: -160
+  y: 200
+  tags: []
+  configuration:
+  - name: iosxe_config.txt
+    content: |
+      # this is a shell script which will be sourced at boot
+      hostname H3
+      # configurable user account
+      USERNAME=cisco
+      PASSWORD=cisco
+      TC_PASSWORD=
+
+      #!/bin/sh
+      ifconfig eth0 192.168.30.13 netmask 255.255.255.0 up
+  interfaces:
+  - id: h3i0
+    label: eth0
+    type: physical
+    slot: 0
+- id: h2
+  label: H2
+  node_definition: server
+  x: 160
+  y: 200
+  tags: []
+  configuration:
+  - name: iosxe_config.txt
+    content: |
+      # this is a shell script which will be sourced at boot
+      hostname H2
+      # configurable user account
+      USERNAME=cisco
+      PASSWORD=cisco
+      TC_PASSWORD=
+
+      #!/bin/sh
+      ifconfig eth0 192.168.20.12 netmask 255.255.255.0 up
+  interfaces:
+  - id: h2i0
+    label: eth0
+    type: physical
+    slot: 0
+- id: h4
+  label: H4
+  node_definition: server
+  x: 360
+  y: 200
+  tags: []
+  configuration:
+  - name: iosxe_config.txt
+    content: |
+      # this is a shell script which will be sourced at boot
+      hostname H4
+      # configurable user account
+      USERNAME=cisco
+      PASSWORD=cisco
+      TC_PASSWORD=
+
+      #!/bin/sh
+      ifconfig eth0 192.168.30.14 netmask 255.255.255.0 up
+  interfaces:
+  - id: h4i0
+    label: eth0
+    type: physical
+    slot: 0
+links:
+- id: k0
+  n1: sp
+  i1: spi0
+  n2: l1
+  i2: l1i1
+  label: SPINE-Et0/0<->LEAF1-Gi2
+  conditioning: {}
+- id: k1
+  n1: sp
+  i1: spi1
+  n2: l2
+  i2: l2i1
+  label: SPINE-Et0/1<->LEAF2-Gi2
+  conditioning: {}
+- id: k2
+  n1: l1
+  i1: l1i2
+  n2: h1
+  i2: h1i0
+  label: H1-eth0
+  conditioning: {}
+- id: k3
+  n1: l1
+  i1: l1i3
+  n2: h3
+  i2: h3i0
+  label: H3-eth0
+  conditioning: {}
+- id: k4
+  n1: l2
+  i1: l2i2
+  n2: h2
+  i2: h2i0
+  label: H2-eth0
+  conditioning: {}
+- id: k5
+  n1: l2
+  i1: l2i3
+  n2: h4
+  i2: h4i0
+  label: H4-eth0
+  conditioning: {}
+annotations:
+- type: text
+  x1: -460
+  y1: -280
+  text_content: 'Underlay OSPF area 0 pre-configured. Lo0: LEAF1 10.255.0.1  LEAF2 10.255.0.2  SPINE 10.255.0.100'
+  text_font: monospace
+  text_size: 10
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#7F7F7FFF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: 60
+  y1: -230
+  text_content: 'SPINE: underlay only (IOL). Don''t configure it.'
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: false
+  text_italic: false
+  color: '#404040FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -460
+  y1: 260
+  text_content: |-
+    Segment 20: H1 192.168.20.11 (LEAF1 Gi3)  H2 192.168.20.12 (LEAF2 Gi3)
+    Segment 30: H3 192.168.30.13 (LEAF1 Gi4)  H4 192.168.30.14 (LEAF2 Gi4)
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#1F77B4FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -460
+  y1: 310
+  text_content: 'LEAF1/LEAF2 are Cat8000v: they need a network-advantage license and one reload first (see Task 0).'
+  text_font: monospace
+  text_size: 9
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5
+- type: text
+  x1: -460
+  y1: 330
+  text_content: 'Tasks, rules and scoring: open the Lab Notes tab (or tasks.md).'
+  text_font: monospace
+  text_size: 10
+  text_unit: pt
+  text_bold: true
+  text_italic: false
+  color: '#D62728FF'
+  rotation: 0
+  border_color: '#00000000'
+  border_style: ''
+  thickness: 1
+  z_index: 5

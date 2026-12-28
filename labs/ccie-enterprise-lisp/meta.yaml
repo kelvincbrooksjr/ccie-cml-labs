@@ -1,0 +1,4 @@
+level: CCIE
+track: Enterprise
+time: 2h
+topics: [LISP map-server, LISP map-resolver, LISP site registration, ITR/ETR, instance IDs, EID tables, RLOC priority and weight, proxy ITR/ETR, use-petr, route-export to BGP]
