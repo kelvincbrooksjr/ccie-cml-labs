@@ -20,6 +20,8 @@ The output lands in `labs/<name>/attempts/<timestamp>/`: `report.md`, `results.j
 ## 3. Write the critique
 Read, in this order: the task sheet (`lab.notes` in `lab.yaml`), `report.md`, the configs, then `results.json` outputs for failed checks. Compare against `solution/*.cfg`, but credit valid alternative solutions.
 
+**IOS hides default values in the running config.** A parameter typed explicitly but equal to its default doesn't appear in `show running-config` (for example, `bgp dampening 10 750 2000 40` is saved as `bgp dampening 10`). Never criticise a candidate for "relying on defaults" based on the config alone. Judge parameter values from operational output (`show ip bgp dampening parameters`, `show ip bgp neighbors`, `show ip ospf interface`, and so on), and only flag a value when the live state differs from what the task asked for.
+
 Write `labs/<name>/attempts/<timestamp>/critique.md`:
 
 ```markdown

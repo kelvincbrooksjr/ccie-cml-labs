@@ -447,6 +447,15 @@ def evaluate(output: str, expects: list) -> list[str]:
     return fails
 
 
+# A console syslog line such as "*Dec 29 2026 14:12:51.813: %SYS-5-CONFIG_I: ..." or "%LINK-3-UPDOWN: ..."
+_SYSLOG_LINE = re.compile(r"^\s*(\*?\w{3}\s+\d+\s.*?:\s*)?%[A-Z0-9_]+-\d-[A-Z0-9_]+:")
+
+
+def log_only(out: str) -> bool:
+    """True when a capture holds nothing but blank or syslog lines (the device printed a log instead of the output)."""
+    return all(not ln.strip() or _SYSLOG_LINE.match(ln) for ln in out.splitlines())
+
+
 def grade(lab_dir: Path, lab_ref: str, out_root: Path | None, tasks_filter: set[str] | None) -> Path:
     g = yaml.safe_load((lab_dir / "grading.yaml").read_text())
     s = load_settings()
@@ -483,7 +492,14 @@ def grade(lab_dir: Path, lab_ref: str, out_root: Path | None, tasks_filter: set[
             return {(dev, c): f"<<ERROR connecting: {e}>>" for c in per_dev[dev]}
         for cmd in per_dev[dev]:
             try:
-                res[(dev, cmd)] = client.cli(lab_id, dev, cmd)
+                o = client.cli(lab_id, dev, cmd)
+                # A syslog message can land in the capture instead of the command's output. Retry a couple of times.
+                for _ in range(2):
+                    if not log_only(o):
+                        break
+                    time.sleep(3)
+                    o = client.cli(lab_id, dev, cmd)
+                res[(dev, cmd)] = o
             except CmlError as e:
                 res[(dev, cmd)] = f"<<ERROR running command: {e}>>"
         return res

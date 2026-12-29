@@ -109,6 +109,7 @@ The MCP server runs `cmlab mcp`, so it uses the same credentials as the CLI. It 
 1. Build the topology in CML. Add annotations (areas, subnets) and write the task sheet in **Lab Notes** (Markdown).
 2. `cmlab save "<lab title>" --out labs/<name>/lab.yaml`. This strips volatile config noise (timestamps, self-signed PKI blobs) so diffs stay clean.
 3. Write `grading.yaml`: one entry per task, with checks of the form `device` + `command` + `expect` (`contains`, `not_contains`, `regex`, `not_regex`, `count`). Add an optional `traffic:` list (`device` + `command`) to generate test traffic before the checks run, for example DSCP-marked pings for QoS counters.
+   - Check parameter values with operational show commands, not `show running-config`. IOS leaves any value that equals its default out of the running config, even when it was typed, so a config regex for a default value fails correct answers. Use `show running-config` only for values that are never the default, or for rules like "no static routes".
 4. Put the reference solution in `solution/<node-label>.cfg`, and write `guide.md` (see an existing lab's guide for the format).
 5. Verify the answer key. Both scores matter:
    ```bash
