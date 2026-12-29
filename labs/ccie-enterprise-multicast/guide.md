@@ -25,18 +25,19 @@ interface Loopback1
  ip igmp join-group 232.1.1.1 source 10.1.1.1
 ```
 
-| Global | Interface | Show |
-| --- | --- | --- |
-| `ip multicast-routing` | `ip pim sparse-mode` | `show ip pim interface`, `show ip pim neighbor` |
-| `ip pim rp-address <rp> [<acl>] [bidir] [override]` | `ip igmp version 3` | `show ip pim rp mapping`, `show ip pim rp-hash <group>` |
-| `ip pim bsr-candidate <if> <hash-mask> <priority>` | `ip igmp join-group <g> [source <s>]` | `show ip pim bsr-router` |
-| `ip pim rp-candidate <if> group-list <acl> [bidir]` | `ip pim bsr-border` | `show ip mroute <group>` |
-| `ip pim ssm default \| range <acl>` | `ip multicast boundary <acl>` | `show ip rpf <source>` |
-| `ip msdp peer`, `ip msdp originator-id` | | `show ip msdp summary`, `show ip msdp sa-cache` |
-| `ip mroute <prefix> <mask> <next-hop>` | | `show ip pim interface df` |
+| Global                                              | Interface                             | Show                                                    |
+| --------------------------------------------------- | ------------------------------------- | ------------------------------------------------------- |
+| `ip multicast-routing`                              | `ip pim sparse-mode`                  | `show ip pim interface`, `show ip pim neighbor`         |
+| `ip pim rp-address <rp> [<acl>] [bidir] [override]` | `ip igmp version 3`                   | `show ip pim rp mapping`, `show ip pim rp-hash <group>` |
+| `ip pim bsr-candidate <if> <hash-mask> <priority>`  | `ip igmp join-group <g> [source <s>]` | `show ip pim bsr-router`                                |
+| `ip pim rp-candidate <if> group-list <acl> [bidir]` | `ip pim bsr-border`                   | `show ip mroute <group>`                                |
+| `ip pim ssm default \| range <acl>`                 | `ip multicast boundary <acl>`         | `show ip rpf <source>`                                  |
+| `ip msdp peer`, `ip msdp originator-id`             |                                       | `show ip msdp summary`, `show ip msdp sa-cache`         |
+| `ip mroute <prefix> <mask> <next-hop>`              |                                       | `show ip pim interface df`                              |
 
 ### Placement traps
 
+- **Group lists are standard ACLs that match group addresses.** `ip pim rp-address`, `ip pim rp-candidate ... group-list`, `ip pim ssm range` and `ip multicast boundary` all take a standard ACL whose permit lines are group ranges, for example `permit 239.10.0.0 0.0.255.255`. An extended ACL, or one written with source addresses in mind, doesn't give the mapping you intended. Check the result with `show ip pim rp mapping`.
 - **An ACL named `BIDIR` breaks `ip pim rp-address ... BIDIR bidir`.** The parser reads it as the `bidir` keyword and returns `% Ambiguous command`. Name it something like `GRP-BIDIR`.
 - **`ip pim bsr-candidate <if> <hash> <priority>`: the first number is the hash-mask length, not the priority.** `ip pim bsr-candidate Loopback0 200` doesn't set priority 200 (the hash mask is 0–32). Higher priority wins, and highest IP breaks a tie.
 - **An `ip pim rp-candidate` without a `group-list` advertises 224.0.0.0/4.** That would make R2 or R3 the RP for every group, including your anycast and bidir ranges.
@@ -85,6 +86,8 @@ PIM forwards only along the reverse path to the source (or the RP, or the BSR). 
 
 R1 registers with the closest copy of 10.255.255.1, which is R3 (cost 10 vs 20). R5's joins go to R2, because R4's RPF to the anycast address uses the mroute toward R2. The traffic only arrives because R3 sends R2 an MSDP SA for (10.1.1.1, 239.10.10.10), and R2 then joins the source tree. `show ip msdp sa-cache` on R2 shows the SA with **RP 10.255.0.3**, which proves the originator-id is set.
 
+The SA passes the MSDP peer-RPF check on R2 without `ip msdp rpf-peer`, a mesh group or a static mroute. The SA's originator, 10.255.0.3, is the MSDP peer that sent it, and R2 has only that one MSDP peer; either fact alone is enough for IOS to accept it. The peer-RPF check follows unicast routing to the originator, not PIM. (Unicast between the R2 and R3 loopbacks goes via R1, cost 30 against 110 via R4.) If R2 is missing the SA, look at the MSDP session and the originator-id, not at RPF.
+
 ### Bidirectional PIM
 
 Bidir has no source trees and no registers. Traffic flows up to the RP and down the shared tree. Each link elects a designated forwarder (DF), the router with the best path to the RP. `show ip mroute` shows only `(*, G)` entries with flag `B`, and `show ip pim interface df` shows the DF per link.
@@ -108,7 +111,7 @@ Bidir has no source trees and no registers. Traffic flows up to the RP and down 
 | R4/R5 have no RP mappings from BSR | RPF to the BSR address fails: `show ip rpf 10.255.0.2` on R4 |
 | `(*,G)` on R4 has `Incoming interface: Null` | RPF to the RP points at a non-PIM interface |
 | Anycast group fails, BSR groups work | MSDP peer down, or SA filtered as self-originated: check originator-id |
-| BSR picked R3 | Priority set as the hash mask by mistake, or not set on R2 |
+| BSR picked R3 | Priority set as the hash mask by mistake, or not set on R2. On every router, `show ip pim bsr-router` must show `BSR address: 10.255.0.2` with your priority on the `BSR Priority:` line (for example `BSR Priority: 200, Hash mask length: 0`). A priority of 0 there means R2 won on address, not priority |
 | SSM join accepted but no `(S,G)` | IGMP still v2 on the receiver interface |
 | `(S,G)` for a bidir group | The router lacks the `bidir` mapping (every router needs it) |
 | `% Ambiguous command` on rp-address | ACL named `BIDIR` |
