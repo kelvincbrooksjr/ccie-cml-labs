@@ -1,0 +1,4 @@
+level: CCIE
+track: Enterprise
+time: 3.5h
+topics: [Auto-RP, rp-announce-filter, MBGP multicast RPF, interdomain MSDP, SA filtering, administrative scoping, PIM DR priority, IGMP filtering, static groups, SPT threshold, accept-register]

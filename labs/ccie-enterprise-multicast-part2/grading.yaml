@@ -1,0 +1,185 @@
+# Grading checks for "Multicast Part 2: Auto-RP, MBGP, MSDP, Scoping (CCIE Enterprise)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+# traffic: commands run in order before any check, so every group has forwarding state.
+title: "Multicast Part 2: Auto-RP, MBGP, MSDP, Scoping (CCIE Enterprise)"
+pass_mark: 70
+devices: [R1, R2, R3, R4, R5, R6]
+
+traffic:
+  - {device: R1, command: ping 239.1.1.1 source Loopback1 repeat 5}
+  - {device: R1, command: ping 239.50.1.1 source Loopback1 repeat 5}
+  - {device: R1, command: ping 239.192.1.1 source Loopback1 repeat 5}
+  - {device: R1, command: ping 239.200.1.1 source Loopback1 repeat 3}
+  - {device: R1, command: ping 239.60.1.1 source Loopback1 repeat 3}
+  - {device: R1, command: ping 239.1.1.1 source Loopback2 repeat 3}
+
+x-anchors:
+  rcv_reply: &rcv_reply
+    - regex: 'Reply to request \d+ from 10\.56\.0\.10'
+  no_rcv_reply: &no_rcv_reply
+    - not_contains: 'from 10.56.0.10'
+  b_static: &b_static
+    - regex: 'Acl: \S+, Static\s+RP: 10\.255\.0\.4'
+    - not_contains: 'Auto-RP'
+    - not_contains: '10.255.0.2'
+  a_mapping: &a_mapping
+    - regex: 'Group\(s\) 239\.0\.0\.0/8\s+RP 10\.255\.0\.2 .*\s+Info source: 10\.255\.0\.3 .*elected via Auto-RP'
+  no_rogue: &no_rogue
+    - not_contains: '239.1.0.0/16'
+    - not_contains: 'RP 10.255.0.1 '
+
+tasks:
+  - id: "1.1"
+    title: PIM sparse mode
+    points: 2
+    checks:
+      - {device: R1, command: show ip pim interface, description: "R1 PIM-SM on Lo0, Lo1, Lo2, Et0/0, Et0/1",
+         expect: [{regex: 'Loopback0\s+v2/S\s'}, {regex: 'Loopback1\s+v2/S\s'}, {regex: 'Loopback2\s+v2/S\s'},
+                  {regex: 'Ethernet0/0\s+v2/S\s'}, {regex: 'Ethernet0/1\s+v2/S\s'}, {not_regex: 'v2/S?D'}]}
+      - {device: R2, command: show ip pim interface, description: "R2 PIM-SM on Lo0, Et0/0, Et0/1, not on Et0/2 (to R4)",
+         expect: [{regex: 'Loopback0\s+v2/S\s'}, {regex: 'Ethernet0/0\s+v2/S\s'}, {regex: 'Ethernet0/1\s+v2/S\s'},
+                  {not_contains: 'Ethernet0/2'}, {not_regex: 'v2/S?D'}]}
+      - {device: R3, command: show ip pim interface, description: "R3 PIM-SM on Lo0, Lo1, Et0/0-2",
+         expect: [{regex: 'Loopback0\s+v2/S\s'}, {regex: 'Loopback1\s+v2/S\s'}, {regex: 'Ethernet0/0\s+v2/S\s'},
+                  {regex: 'Ethernet0/1\s+v2/S\s'}, {regex: 'Ethernet0/2\s+v2/S\s'}, {not_regex: 'v2/S?D'}]}
+      - {device: R4, command: show ip pim interface, description: "R4 PIM-SM on Lo0, Et0/1-3, not on Et0/0 (to R2)",
+         expect: [{regex: 'Loopback0\s+v2/S\s'}, {regex: 'Ethernet0/1\s+v2/S\s'}, {regex: 'Ethernet0/2\s+v2/S\s'},
+                  {regex: 'Ethernet0/3\s+v2/S\s'}, {not_contains: 'Ethernet0/0'}, {not_regex: 'v2/S?D'}]}
+      - {device: R5, command: show ip pim interface, description: "R5 PIM-SM on Lo0, Et0/0, Et0/1",
+         expect: [{regex: 'Loopback0\s+v2/S\s'}, {regex: 'Ethernet0/0\s+v2/S\s'}, {regex: 'Ethernet0/1\s+v2/S\s'},
+                  {not_regex: 'v2/S?D'}]}
+      - {device: R6, command: show ip pim interface, description: "R6 PIM-SM on Lo0, Et0/0, Et0/1",
+         expect: [{regex: 'Loopback0\s+v2/S\s'}, {regex: 'Ethernet0/0\s+v2/S\s'}, {regex: 'Ethernet0/1\s+v2/S\s'},
+                  {not_regex: 'v2/S?D'}]}
+
+  - id: "1.2"
+    title: Auto-RP
+    points: 3
+    checks:
+      - {device: R1, command: show ip pim rp mapping, description: "R1 learns 239.0.0.0/8 -> R2 from mapping agent R3", expect: *a_mapping}
+      - {device: R2, command: show ip pim rp mapping, description: "R2 learns 239.0.0.0/8 -> R2 from mapping agent R3", expect: *a_mapping}
+      - {device: R3, command: show ip pim rp mapping, description: "R3 is the mapping agent on Loopback0",
+         expect: [{contains: 'RP-mapping agent (Loopback0)'}, {regex: 'Group\(s\) 239\.0\.0\.0/8\s+RP 10\.255\.0\.2 '}]}
+      - {device: R2, command: 'show running-config | include ^ip pim send-rp', description: "R2 candidate RP on Lo0, scope 16",
+         expect: [{regex: 'ip pim send-rp-announce Loopback0 scope 16 group-list \S+'}]}
+      - {device: R3, command: 'show running-config | include ^ip pim send-rp', description: "R3 mapping agent on Lo0, scope 16",
+         expect: [{regex: 'ip pim send-rp-discovery Loopback0 scope 16'}]}
+      - {device: R1, command: show ip pim autorp, description: "Auto-RP over sparse mode (listener)", expect: [{contains: 'AutoRP groups over sparse mode interface is enabled'}]}
+      - {device: R2, command: show ip pim autorp, description: "Auto-RP over sparse mode (listener)", expect: [{contains: 'AutoRP groups over sparse mode interface is enabled'}]}
+      - {device: R3, command: show ip pim autorp, description: "Auto-RP over sparse mode (listener)", expect: [{contains: 'AutoRP groups over sparse mode interface is enabled'}]}
+
+  - id: "1.3"
+    title: Rogue candidate RP
+    points: 3
+    checks:
+      - {device: R3, command: show ip pim rp mapping, description: "mapping agent drops R1's 239.1.0.0/16 announcement", expect: *no_rogue}
+      - {device: R1, command: show ip pim rp mapping, description: "R1 maps 239.0.0.0/8 to R2 only",
+         expect: [{regex: 'Group\(s\) 239\.0\.0\.0/8\s+RP 10\.255\.0\.2 '}, {not_contains: '239.1.0.0/16'}]}
+      - {device: R2, command: show ip pim rp mapping, description: "R2 maps 239.0.0.0/8 to R2 only", expect: *no_rogue}
+      - {device: R1, command: 'show running-config | include LEGACY-RP', description: "rule 6: R1's legacy announcement untouched",
+         expect: [{contains: 'ip access-list standard LEGACY-RP'}, {contains: 'ip pim send-rp-announce Loopback0 scope 16 group-list LEGACY-RP'}]}
+
+  - id: "2.1"
+    title: Domain B RP
+    points: 3
+    checks:
+      - {device: R4, command: show ip pim rp mapping, description: "R4 static RP 10.255.0.4, no Auto-RP", expect: *b_static}
+      - {device: R5, command: show ip pim rp mapping, description: "R5 static RP 10.255.0.4, no Auto-RP", expect: *b_static}
+      - {device: R6, command: show ip pim rp mapping, description: "R6 static RP 10.255.0.4, no Auto-RP", expect: *b_static}
+      - {device: R4, command: 'show running-config | include ^ip pim rp-address', description: "no override",
+         expect: [{not_contains: 'override'}]}
+
+  - id: "2.2"
+    title: Multicast RPF with MBGP
+    points: 4
+    checks:
+      - {device: R4, command: show ip rpf 10.1.1.1, description: "RPF to the source via R3 (MBGP)",
+         expect: [{contains: 'RPF interface: Ethernet0/1'}, {regex: 'RPF type: multicast \(bgp'}]}
+      - {device: R4, command: show ip rpf 10.255.0.3, description: "RPF to R3 Lo0 via R3 (MBGP)",
+         expect: [{contains: 'RPF interface: Ethernet0/1'}, {regex: 'RPF type: multicast \(bgp'}]}
+      - {device: R4, command: show ip bgp ipv4 multicast, description: "every domain A prefix in MBGP via 10.0.34.3",
+         expect: [{regex: '10\.1\.1\.0/24\s+10\.0\.34\.3'}, {regex: '10\.9\.9\.0/24\s+10\.0\.34\.3'},
+                  {regex: '10\.3\.3\.0/24\s+10\.0\.34\.3'}, {regex: '10\.255\.0\.1/32\s+10\.0\.34\.3'},
+                  {regex: '10\.255\.0\.2/32\s+10\.0\.34\.3'}, {regex: '10\.255\.0\.3/32\s+10\.0\.34\.3'}]}
+      - {device: R4, command: show ip route 10.1.1.0, description: "unicast still via R2", expect: [{regex: '\* 10\.0\.24\.2, from'}]}
+      - {device: R4, command: 'show running-config | include ^ip mroute|^ip route', description: "rule 5: no static mroutes or routes",
+         expect: [{not_contains: 'ip mroute'}, {not_contains: 'ip route'}]}
+
+  - id: "2.3"
+    title: MSDP
+    points: 3
+    checks:
+      - {device: R4, command: show ip msdp summary, description: "R4-R2 MSDP up", expect: [{regex: '10\.255\.0\.2\s+65001\s+Up'}]}
+      - {device: R2, command: show ip msdp summary, description: "R2-R4 MSDP up", expect: [{regex: '10\.255\.0\.4\s+65002\s+Up'}]}
+      - {device: R4, command: show ip msdp peer 10.255.0.2, description: "sourced from Loopback0", expect: [{regex: 'Connection source: Loopback0'}]}
+      - {device: R1, command: ping 239.1.1.1 source Loopback1 repeat 5, description: "RCV receives 239.1.1.1", expect: *rcv_reply}
+
+  - id: "2.4"
+    title: Administrative scoping
+    points: 4
+    checks:
+      - {device: R4, command: show ip msdp sa-cache, description: "no 239.192.0.0/14 SA reaches domain B",
+         expect: [{not_contains: '239.192.'}, {not_contains: '239.193.'}, {contains: '239.1.1.1'}]}
+      - {device: R3, command: show ip multicast interface Ethernet0/2, description: "boundary on R3 Et0/2", expect: [{regex: 'Multicast boundary: \S+'}]}
+      - {device: R4, command: show ip multicast interface Ethernet0/1, description: "boundary on R4 Et0/1", expect: [{regex: 'Multicast boundary: \S+'}]}
+      - {device: R3, command: show ip access-lists, description: "a boundary ACL denies 239.192.0.0/14",
+         expect: [{regex: 'deny\s+239\.192\.0\.0, wildcard bits 0\.3\.255\.255'}]}
+      - {device: R4, command: show ip access-lists, description: "a boundary ACL denies 239.192.0.0/14",
+         expect: [{regex: 'deny\s+239\.192\.0\.0, wildcard bits 0\.3\.255\.255'}]}
+      - {device: R1, command: ping 239.192.1.1 source Loopback1 repeat 5, description: "R3 Lo1 receives, RCV doesn't",
+         expect: [{regex: 'Reply to request \d+ from 10\.3\.3\.3'}, {not_contains: 'from 10.56.0.10'}]}
+
+  - id: "3.1"
+    title: Designated router
+    points: 2
+    checks:
+      - {device: R6, command: show ip pim interface Ethernet0/1, description: "R6 is DR with priority > 1",
+         expect: [{regex: 'Ethernet0/1\s+v2/S\s+\d+\s+\d+\s+([2-9]|\d{2,})\s+10\.56\.0\.252'}]}
+      - {device: R5, command: show ip pim interface Ethernet0/1, description: "R5 sees R6 as DR, own priority untouched",
+         expect: [{regex: 'Ethernet0/1\s+v2/S\s+\d+\s+\d+\s+1\s+10\.56\.0\.252'}]}
+
+  - id: "3.2"
+    title: IGMP filtering
+    points: 3
+    checks:
+      - {device: R5, command: show ip igmp groups, description: "R5 ignores the 239.200.1.1 join, keeps the others",
+         expect: [{not_contains: '239.200.1.1'}, {contains: '239.1.1.1'}, {contains: '239.50.1.1'}]}
+      - {device: R6, command: show ip igmp groups, description: "R6 ignores the 239.200.1.1 join, keeps the others",
+         expect: [{not_contains: '239.200.1.1'}, {contains: '239.1.1.1'}, {contains: '239.50.1.1'}]}
+      - {device: R1, command: ping 239.200.1.1 source Loopback1 repeat 3, description: "RCV gets no 239.200.1.1", expect: *no_rcv_reply}
+
+  - id: "3.3"
+    title: Static group
+    points: 2
+    checks:
+      - {device: R6, command: show ip igmp groups 239.60.1.1, description: "static entry (no reporter, never expires)",
+         expect: [{regex: '239\.60\.1\.1\s+Ethernet0/1\s+\S+\s+stopped\s+0\.0\.0\.0'}]}
+      - {device: R6, command: show ip mroute 239.60.1.1, description: "R6 forwards 239.60.1.1 onto the LAN",
+         expect: [{regex: 'Ethernet0/1, Forward/Sparse'}]}
+      - {device: R1, command: ping 239.60.1.1 source Loopback1 repeat 3, description: "nobody answers: R6 is not itself a member (no join-group)",
+         expect: [{not_contains: 'Reply to request'}]}
+
+  - id: "3.4"
+    title: Shared tree only
+    points: 3
+    checks:
+      - {device: R6, command: show ip mroute 239.50.1.1, description: "R6 has (*,G) only",
+         expect: [{contains: '(*, 239.50.1.1)'}, {not_contains: '(10.1.1.1, 239.50.1.1)'}]}
+      - {device: R5, command: show ip mroute 239.50.1.1, description: "R5 builds no source tree either",
+         expect: [{not_contains: '(10.1.1.1, 239.50.1.1)'}]}
+      - {device: R6, command: 'show running-config | include spt-threshold', description: "threshold limited to a group list, not all groups",
+         expect: [{regex: 'ip pim spt-threshold infinity group-list \S+'}]}
+      - {device: R1, command: ping 239.50.1.1 source Loopback1 repeat 5, description: "RCV receives 239.50.1.1", expect: *rcv_reply}
+
+  - id: "4.1"
+    title: Register filtering
+    points: 3
+    checks:
+      - {device: R1, command: ping 239.1.1.1 source Loopback2 repeat 3, description: "10.9.9.9 never reaches RCV", expect: *no_rcv_reply}
+      - {device: R4, command: show ip msdp sa-cache, description: "no SA for 10.9.9.9, 10.1.1.1 still advertised",
+         expect: [{not_contains: '10.9.9.9'}, {contains: '(10.1.1.1, 239.1.1.1)'}]}
+      - {device: R2, command: 'show running-config | include ^ip pim accept-register', description: "filter on the RP",
+         expect: [{regex: 'ip pim accept-register (list|route-map) \S+'}]}
