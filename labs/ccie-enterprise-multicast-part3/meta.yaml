@@ -1,0 +1,4 @@
+level: CCIE
+track: Enterprise
+time: 3h
+topics: [BSR election, anycast RP, MSDP originator-id, SSM with IGMPv3, Auto-RP alongside BSR, rp-announce-filter, administrative scoping, PIM DR priority, IGMP filtering]

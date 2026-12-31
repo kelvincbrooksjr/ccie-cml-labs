@@ -1,0 +1,176 @@
+# Grading checks for "Multicast Part 3: BSR, Anycast, SSM, Auto-RP (CCIE Enterprise)".
+# ANSWER KEY - reveals the intended solution. Each task is all-or-nothing.
+#
+# expect operators: contains, not_contains, regex, not_regex (Python re, MULTILINE),
+#                   count: {regex: ..., equals|min|max: N}
+# traffic: commands run in order before any check, so every group has forwarding state.
+title: "Multicast Part 3: BSR, Anycast, SSM, Auto-RP (CCIE Enterprise)"
+pass_mark: 70
+devices: [R1, R2, R3, R4, R5, R6]
+
+traffic:
+  - {device: R1, command: ping 239.1.1.1 source Loopback1 repeat 5}
+  - {device: R1, command: ping 239.192.1.1 source Loopback1 repeat 5}
+  - {device: R1, command: ping 239.200.1.1 source Loopback1 repeat 3}
+  - {device: R1, command: ping 225.1.1.1 source Loopback1 repeat 5}
+  - {device: R1, command: ping 232.1.1.1 source Loopback1 repeat 5}
+
+x-anchors:
+  bsr_r1: &bsr_r1
+    - contains: 'BSR address: 10.255.0.1 '
+    - regex: 'BSR Priority: [1-9]\d*,'
+  anycast_map: &anycast_map
+    - regex: 'Group\(s\) 239\.0\.0\.0/8\s+RP 10\.255\.0\.100 .*\s+Info source: 10\.255\.0\.1 .*via bootstrap'
+  video_map: &video_map
+    - regex: 'Group\(s\) 225\.0\.0\.0/8\s+RP 10\.255\.0\.6 .*\s+Info source: 10\.255\.0\.\d+ .*elected via Auto-RP'
+    - not_contains: '225.1.0.0/16'
+    - not_contains: 'RP 10.255.0.5 '
+  ssm_on: &ssm_on
+    - contains: 'ip pim ssm default'
+  no_shared_232: &no_shared_232
+    - not_contains: '(*, 232.1.1.1)'
+
+tasks:
+  - id: "1.1"
+    title: PIM sparse mode
+    points: 2
+    checks:
+      - {device: R1, command: show ip pim interface, description: "R1 PIM-SM on Lo0, Lo1, Et0/0, Et0/1",
+         expect: [{regex: 'Loopback0\s+v2/S\s'}, {regex: 'Loopback1\s+v2/S\s'}, {regex: 'Ethernet0/0\s+v2/S\s'},
+                  {regex: 'Ethernet0/1\s+v2/S\s'}, {not_regex: 'v2/S?D'}]}
+      - {device: R2, command: show ip pim interface, description: "R2 PIM-SM on Lo0, Lo1, Et0/0-2",
+         expect: [{regex: 'Loopback0\s+v2/S\s'}, {regex: 'Loopback1\s+v2/S\s'}, {regex: 'Ethernet0/0\s+v2/S\s'},
+                  {regex: 'Ethernet0/1\s+v2/S\s'}, {regex: 'Ethernet0/2\s+v2/S\s'}, {not_regex: 'v2/S?D'}]}
+      - {device: R3, command: show ip pim interface, description: "R3 PIM-SM on Lo0, Lo1, Et0/0-3",
+         expect: [{regex: 'Loopback0\s+v2/S\s'}, {regex: 'Loopback1\s+v2/S\s'}, {regex: 'Ethernet0/0\s+v2/S\s'},
+                  {regex: 'Ethernet0/1\s+v2/S\s'}, {regex: 'Ethernet0/2\s+v2/S\s'}, {regex: 'Ethernet0/3\s+v2/S\s'},
+                  {not_regex: 'v2/S?D'}]}
+      - {device: R4, command: show ip pim interface, description: "R4 PIM-SM on Lo0, Et0/0, Et0/1",
+         expect: [{regex: 'Loopback0\s+v2/S\s'}, {regex: 'Ethernet0/0\s+v2/S\s'}, {regex: 'Ethernet0/1\s+v2/S\s'},
+                  {not_regex: 'v2/S?D'}]}
+      - {device: R5, command: show ip pim interface, description: "R5 PIM-SM on Lo0, Et0/0, Et0/1",
+         expect: [{regex: 'Loopback0\s+v2/S\s'}, {regex: 'Ethernet0/0\s+v2/S\s'}, {regex: 'Ethernet0/1\s+v2/S\s'},
+                  {not_regex: 'v2/S?D'}]}
+      - {device: R6, command: show ip pim interface, description: "R6 PIM-SM on Lo0, Lo1, Et0/0",
+         expect: [{regex: 'Loopback0\s+v2/S\s'}, {regex: 'Loopback1\s+v2/S\s'}, {regex: 'Ethernet0/0\s+v2/S\s'},
+                  {not_regex: 'v2/S?D'}]}
+
+  - id: "1.2"
+    title: BSR
+    points: 3
+    checks:
+      - {device: R1, command: show ip pim bsr-router, description: "R1 is the BSR with a non-zero priority",
+         expect: [{contains: 'This system is the Bootstrap Router'}, {regex: 'BSR Priority: [1-9]\d*,'}]}
+      - {device: R2, command: show ip pim bsr-router, description: "R2 agrees R1 is BSR", expect: *bsr_r1}
+      - {device: R3, command: show ip pim bsr-router, description: "R3 agrees R1 is BSR", expect: *bsr_r1}
+      - {device: R4, command: show ip pim bsr-router, description: "R4 agrees R1 is BSR", expect: *bsr_r1}
+      - {device: R5, command: show ip pim bsr-router, description: "R5 agrees R1 is BSR", expect: *bsr_r1}
+      - {device: R6, command: show ip pim bsr-router, description: "R6 agrees R1 is BSR and is still a candidate",
+         expect: [{contains: 'BSR address: 10.255.0.1 '}, {regex: 'BSR Priority: [1-9]\d*,'},
+                  {contains: 'Candidate BSR address: 10.255.0.6'}]}
+
+  - id: "1.3"
+    title: Anycast RP with MSDP
+    points: 4
+    checks:
+      - {device: R2, command: 'show running-config | include ^ip pim rp-candidate|^ip msdp originator', description: "R2 C-RP on Lo1, originator-id Lo0",
+         expect: [{regex: 'ip pim rp-candidate Loopback1 group-list \S+'}, {contains: 'ip msdp originator-id Loopback0'}]}
+      - {device: R3, command: 'show running-config | include ^ip pim rp-candidate|^ip msdp originator', description: "R3 C-RP on Lo1, originator-id Lo0",
+         expect: [{regex: 'ip pim rp-candidate Loopback1 group-list \S+'}, {contains: 'ip msdp originator-id Loopback0'}]}
+      - {device: R2, command: show ip msdp summary, description: "R2-R3 MSDP peering up", expect: [{regex: '10\.255\.0\.3\s+\S+\s+Up'}]}
+      - {device: R3, command: show ip msdp summary, description: "R3-R2 MSDP peering up", expect: [{regex: '10\.255\.0\.2\s+\S+\s+Up'}]}
+      - {device: R2, command: show ip msdp sa-cache, description: "No SA names the anycast address", expect: [{not_contains: 'RP 10.255.0.100'}]}
+      - {device: R3, command: show ip msdp sa-cache, description: "No SA names the anycast address", expect: [{not_contains: 'RP 10.255.0.100'}]}
+      - {device: R4, command: show ip pim rp mapping, description: "R4 maps 239/8 to the anycast RP via BSR", expect: *anycast_map}
+      - {device: R5, command: show ip pim rp mapping, description: "R5 maps 239/8 to the anycast RP via BSR", expect: *anycast_map}
+      - {device: R6, command: show ip pim rp mapping, description: "R6 maps 239/8 to the anycast RP via BSR", expect: *anycast_map}
+      - {device: R1, command: 'show running-config | include ^ip pim rp-address|^ip mroute', description: "Rule 4: no static RP or mroute on R1", expect: [{not_contains: 'ip pim rp-address'}, {not_contains: 'ip mroute'}]}
+      - {device: R4, command: 'show running-config | include ^ip pim rp-address|^ip mroute', description: "Rule 4: no static RP or mroute on R4", expect: [{not_contains: 'ip pim rp-address'}, {not_contains: 'ip mroute'}]}
+      - {device: R5, command: 'show running-config | include ^ip pim rp-address|^ip mroute', description: "Rule 4: no static RP or mroute on R5", expect: [{not_contains: 'ip pim rp-address'}, {not_contains: 'ip mroute'}]}
+      - {device: R6, command: 'show running-config | include ^ip pim rp-address|^ip mroute', description: "Rule 4: no static RP or mroute on R6", expect: [{not_contains: 'ip pim rp-address'}, {not_contains: 'ip mroute'}]}
+
+  - id: "2.1"
+    title: Source-specific multicast
+    points: 3
+    checks:
+      - {device: R1, command: 'show running-config | include ^ip pim ssm', description: "SSM default on R1", expect: *ssm_on}
+      - {device: R2, command: 'show running-config | include ^ip pim ssm', description: "SSM default on R2", expect: *ssm_on}
+      - {device: R3, command: 'show running-config | include ^ip pim ssm', description: "SSM default on R3", expect: *ssm_on}
+      - {device: R4, command: 'show running-config | include ^ip pim ssm', description: "SSM default on R4", expect: *ssm_on}
+      - {device: R5, command: 'show running-config | include ^ip pim ssm', description: "SSM default on R5", expect: *ssm_on}
+      - {device: R6, command: 'show running-config | include ^ip pim ssm', description: "SSM default on R6", expect: *ssm_on}
+      - {device: R1, command: show ip mroute 232.1.1.1, description: "R1 (first hop) has only an (S,G) for 232.1.1.1, with a forwarding interface",
+         expect: [{regex: '\(10\.1\.1\.1, 232\.1\.1\.1\).*flags: s[^\n]*\n(.*\n){1,3}?\s+Ethernet0/[01], Forward'}, {not_contains: '(*, 232.1.1.1)'}]}
+      - {device: R2, command: show ip mroute 232.1.1.1, description: "R2 has no shared tree for 232.1.1.1", expect: *no_shared_232}
+      - {device: R3, command: show ip mroute 232.1.1.1, description: "R3 has no shared tree for 232.1.1.1", expect: *no_shared_232}
+      - {device: R4, command: show ip mroute 232.1.1.1, description: "R4 has no shared tree for 232.1.1.1", expect: *no_shared_232}
+      - {device: R5, command: show ip mroute 232.1.1.1, description: "R5 has no shared tree for 232.1.1.1", expect: *no_shared_232}
+      - {device: R4, command: show ip igmp interface Ethernet0/1, description: "R4 LAN runs IGMPv3", expect: [{contains: 'IGMP router version is 3'}]}
+      - {device: R5, command: show ip igmp interface Ethernet0/1, description: "R5 LAN runs IGMPv3", expect: [{contains: 'IGMP router version is 3'}]}
+
+  - id: "2.2"
+    title: Auto-RP for the video service
+    points: 4
+    checks:
+      - {device: R1, command: show ip pim rp mapping, description: "R1 is the mapping agent; 225/8 -> R6 only",
+         expect: [{contains: 'RP-mapping agent (Loopback0)'}, {regex: 'Group\(s\) 225\.0\.0\.0/8\s+RP 10\.255\.0\.6 '},
+                  {not_contains: '225.1.0.0/16'}, {not_contains: 'RP 10.255.0.5 '}]}
+      - {device: R2, command: show ip pim rp mapping, description: "R2 learns 225/8 -> R6 via Auto-RP", expect: *video_map}
+      - {device: R3, command: show ip pim rp mapping, description: "R3 learns 225/8 -> R6 via Auto-RP", expect: *video_map}
+      - {device: R4, command: show ip pim rp mapping, description: "R4 learns 225/8 -> R6 via Auto-RP", expect: *video_map}
+      - {device: R5, command: show ip pim rp mapping, description: "R5 learns 225/8 -> R6 via Auto-RP", expect: *video_map}
+      - {device: R6, command: show ip pim rp mapping, description: "R6 learns 225/8 -> itself via Auto-RP", expect: *video_map}
+      - {device: R6, command: 'show running-config | include ^ip pim send-rp', description: "R6 candidate RP on Lo0, scope 16",
+         expect: [{regex: 'ip pim send-rp-announce Loopback0 scope 16 group-list \S+'}]}
+      - {device: R1, command: 'show running-config | include ^ip pim send-rp', description: "R1 mapping agent on Lo0, scope 16",
+         expect: [{contains: 'ip pim send-rp-discovery Loopback0 scope 16'}]}
+      - {device: R5, command: 'show running-config | include ^ip pim send-rp|LEGACY', description: "Rule 5: R5 legacy announcement untouched",
+         expect: [{contains: 'ip pim send-rp-announce Loopback0 scope 16 group-list LEGACY-VIDEO'}, {contains: 'ip access-list standard LEGACY-VIDEO'}]}
+      - {device: R5, command: 'show running-config | include rp-announce-filter', description: "Rogue filter only on the mapping agent (not R5)", expect: [{not_contains: 'rp-announce-filter'}]}
+      - {device: R4, command: show ip pim autorp, description: "Auto-RP over sparse mode", expect: [{contains: 'AutoRP groups over sparse mode interface is enabled'}]}
+
+  - id: "2.3"
+    title: Administrative scoping
+    points: 3
+    checks:
+      - {device: R3, command: show ip multicast interface Ethernet0/3, description: "Boundary on R3 toward R6", expect: [{regex: 'Multicast boundary: \S+'}]}
+      - {device: R6, command: show ip multicast interface Ethernet0/0, description: "Boundary on R6 toward R3", expect: [{regex: 'Multicast boundary: \S+'}]}
+      - {device: R3, command: show ip mroute 239.192.1.1, description: "R3 never forwards 239.192.1.1 toward R6", expect: [{not_regex: 'Ethernet0/3, Forward'}]}
+      - {device: R6, command: show ip mroute 239.192.1.1, description: "R6 has no source tree for 239.192.1.1", expect: [{not_contains: '(10.1.1.1, 239.192.1.1)'}]}
+      - {device: R6, command: show ip pim rp mapping, description: "Auto-RP still crosses the link", expect: [{regex: 'Group\(s\) 225\.0\.0\.0/8\s+RP 10\.255\.0\.6 '}]}
+      - {device: R1, command: ping 225.1.1.1 source Loopback1 repeat 3, description: "R6 still receives the video group", expect: [{contains: 'from 10.6.6.6'}]}
+
+  - id: "3.1"
+    title: Designated router
+    points: 2
+    checks:
+      - {device: R5, command: show ip pim interface Ethernet0/1 detail, description: "R5 is the LAN DR", expect: [{contains: 'PIM DR: 10.45.0.253 (this system)'}]}
+      - {device: R4, command: show ip pim interface Ethernet0/1 detail, description: "R4 sees R5 as DR", expect: [{contains: 'PIM DR: 10.45.0.253'}]}
+      - {device: R4, command: show ip interface brief Ethernet0/1, description: "Rule 1: R4 LAN address unchanged", expect: [{contains: '10.45.0.254'}]}
+      - {device: R5, command: show ip interface brief Ethernet0/1, description: "Rule 1: R5 LAN address unchanged", expect: [{contains: '10.45.0.253'}]}
+
+  - id: "3.2"
+    title: IGMP filtering
+    points: 3
+    checks:
+      - {device: R4, command: show ip igmp interface Ethernet0/1, description: "R4 inbound IGMP filter", expect: [{regex: 'Inbound IGMP access group is \S+'}]}
+      - {device: R5, command: show ip igmp interface Ethernet0/1, description: "R5 inbound IGMP filter", expect: [{regex: 'Inbound IGMP access group is \S+'}]}
+      - {device: R4, command: show ip igmp groups, description: "R4 drops 239.200.1.1, keeps the rest",
+         expect: [{not_contains: '239.200.1.1'}, {contains: '239.1.1.1'}, {contains: '239.192.1.1'}, {contains: '225.1.1.1'}, {contains: '232.1.1.1'}]}
+      - {device: R5, command: show ip igmp groups, description: "R5 drops 239.200.1.1, keeps the rest",
+         expect: [{not_contains: '239.200.1.1'}, {contains: '239.1.1.1'}, {contains: '239.192.1.1'}, {contains: '225.1.1.1'}, {contains: '232.1.1.1'}]}
+
+  - id: "3.3"
+    title: End to end
+    points: 4
+    checks:
+      - {device: R1, command: ping 239.1.1.1 source Loopback1 repeat 3, description: "239.1.1.1 reaches RCV and R6",
+         expect: [{contains: 'from 10.45.0.10'}, {contains: 'from 10.6.6.6'}]}
+      - {device: R1, command: ping 239.192.1.1 source Loopback1 repeat 3, description: "239.192.1.1 reaches RCV but not R6",
+         expect: [{contains: 'from 10.45.0.10'}, {not_contains: 'from 10.6.6.6'}]}
+      - {device: R1, command: ping 225.1.1.1 source Loopback1 repeat 3, description: "225.1.1.1 reaches RCV and R6",
+         expect: [{contains: 'from 10.45.0.10'}, {contains: 'from 10.6.6.6'}]}
+      - {device: R1, command: ping 232.1.1.1 source Loopback1 repeat 3, description: "(10.1.1.1, 232.1.1.1) reaches RCV",
+         expect: [{contains: 'from 10.45.0.10'}]}
+      - {device: R1, command: ping 239.200.1.1 source Loopback1 repeat 3, description: "239.200.1.1 never reaches RCV",
+         expect: [{not_contains: 'from 10.45.0.10'}]}
